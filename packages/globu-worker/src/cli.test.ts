@@ -28,6 +28,7 @@ function env(): NodeJS.ProcessEnv {
   return {
     GLOBU_HOME: process.env.GLOBU_HOME,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     JIRA_EMAIL: "bot@acme.example",
     JIRA_API_TOKEN: "secret"
   };

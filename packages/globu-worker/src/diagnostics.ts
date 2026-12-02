@@ -64,7 +64,7 @@ export async function writeDiagnostics(deps: DiagnosticsDeps, out: string): Prom
     for (const { dir, record } of runs) {
       put(`runs/${path.basename(dir)}.json`, `${JSON.stringify(record, null, 2)}\n`);
     }
-    for (const name of ["worker.yaml", MERGED_FILE, SUBSCRIPTION_FILE, FILED_FILE]) {
+    for (const name of ["worker.yaml", "manifest.yaml", MERGED_FILE, SUBSCRIPTION_FILE, FILED_FILE]) {
       const file = path.join(deps.home, name);
       if (fs.existsSync(file)) put(name, fs.readFileSync(file, "utf8"));
     }
