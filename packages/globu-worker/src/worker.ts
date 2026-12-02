@@ -36,6 +36,7 @@ import { MachineProblem, machineFailure, type Runner, runOrThrow } from "./exec.
 import { forgetFiled } from "./filed.js";
 import { AWAY_MS, GAP_MESSAGE } from "./gaps.js";
 import { type Carried, fileFollowUps, followUpSection, parseOutcome, unmet } from "./handback.js";
+import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { blockersOf, type JiraClient, type JiraHit, type JiraIssue, type JiraUser, matchesStatus } from "./jira.js";
 import { launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
 import { exclusiveHold, type Hold, lockDir } from "./lock.js";
@@ -248,6 +249,18 @@ export function checkShards(config: WorkerConfig, home: string): void {
 
 function sessionProblem(deps: WorkerDeps, project: ServedProject): string | null {
   return projectProblem(project, resolveAll().shards, deps.home, true);
+}
+
+async function sessionIdentityProblem(deps: WorkerDeps, project: ServedProject): Promise<string | null> {
+  const { shards } = resolveAll();
+  const { targets, secondary } = layoutOf(project, shards);
+  const missing: string[] = [];
+  for (const id of new Set([...targets, ...secondary])) {
+    const clone = shards.find((shard) => shard.id === id)?.path as string;
+    if ((await gitIdentity(deps.run, clone, scrubbedEnv(deps.env))) === null) missing.push(id);
+  }
+  if (missing.length === 0) return null;
+  return `git has no author identity for commits in ${missing.join(", ")}: a session commits with this machine's git config, so set ${GLOBAL_IDENTITY}, since git.author applies only to the runs the worker starts`;
 }
 
 export function markerShard(issue: JiraIssue, config: WorkerConfig): string | null {
@@ -818,7 +831,7 @@ export async function claimIssue(deps: WorkerDeps, key: string): Promise<ClaimRe
   const candidate = candidateOf(deps, issue);
   const { project } = candidate;
   if (project === null) throw new Error(`no project this worker serves has the Jira key ${projectOf(key)}`);
-  const unusable = sessionProblem(deps, project);
+  const unusable = sessionProblem(deps, project) ?? (await sessionIdentityProblem(deps, project));
   if (unusable !== null) throw new Error(unusable);
   if (!(await claim(deps, issue, me))) throw new Error(`${key} is claimed by someone else`);
   const record = newRun(key, deps.now(), identity, "session");

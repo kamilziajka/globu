@@ -6,7 +6,7 @@ import { VERSION } from "../../knowledge-base/src/index.js";
 import { captureIo, initRepo, tempDir, write } from "../../testing/index.js";
 import { checkAccess, checkNames, checksLine, formatCheck } from "./check.js";
 import { loadWorkerConfig, type WorkerConfig } from "./config.js";
-import type { Runner, RunResult } from "./exec.js";
+import { type Runner, type RunResult, spawnRunner } from "./exec.js";
 import type { JiraClient } from "./jira.js";
 import { newRun, runsDir, saveRun } from "./runs.js";
 import type { WorkerDeps } from "./worker.js";
@@ -26,14 +26,21 @@ shards:
 const INIT = JSON.stringify({ type: "system", subtype: "init", model: "claude-test", skills: ["globu:issue-deliver"] });
 const RESULT = JSON.stringify({ type: "result", is_error: false, result: "OK", total_cost_usd: 0.0812 });
 
-type Replies = Partial<Record<"gh" | "git" | "claude", Partial<RunResult>>>;
+type Replies = Partial<Record<"gh" | "git" | "ident" | "claude", Partial<RunResult>>>;
 type Call = { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string };
 
 function runner(replies: Replies, calls: Call[]): Runner {
   return async (command, args, options = {}) => {
     calls.push({ command, args, env: options.env as NodeJS.ProcessEnv, cwd: options.cwd });
-    const fallback = command === "gh" ? "octocat\n" : command === "claude" ? `${INIT}\n${RESULT}\n` : "";
-    const reply = replies[command as keyof Replies] ?? {};
+    const ident = args[0] === "var";
+    const fallback = ident
+      ? "Agent <agent@acme.example> 1764672000 +0000\n"
+      : command === "gh"
+        ? "octocat\n"
+        : command === "claude"
+          ? `${INIT}\n${RESULT}\n`
+          : "";
+    const reply = (ident ? replies.ident : replies[command as keyof Replies]) ?? {};
     return { code: 0, stdout: fallback, stderr: "", timedOut: false, ...reply };
   };
 }
@@ -106,15 +113,22 @@ describe("checkAccess", () => {
     const { worker, calls } = deps(world());
     const reported: string[] = [];
     const checks = await checkAccess(worker, (check) => reported.push(check.name));
-    expect([...reported].sort()).toEqual(["claude", "github", "jira", "setup", "shards"]);
+    expect([...reported].sort()).toEqual(["claude", "git", "github", "jira", "setup", "shards"]);
     expect(checks.map((check) => [check.name, check.ok])).toEqual([
       ["shards", true],
       ["setup", true],
+      ["git", true],
       ["jira", true],
       ["github", true],
       ["claude", true]
     ]);
     expect(detail(checks, "shards")).toBe("backend");
+    expect(detail(checks, "git")).toBe("a run commits as Agent <agent@acme.example>");
+    const ident = calls.filter((call) => call.args[0] === "var");
+    expect(ident.map((call) => call.args[1])).toEqual(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]);
+    expect(ident[0].cwd).toBe(path.join(worker.home, "work/backend"));
+    expect(ident[0].env.JIRA_API_TOKEN).toBeUndefined();
+    expect(ident[0].env.GIT_AUTHOR_NAME).toBeUndefined();
     expect(detail(checks, "jira")).toBe(
       "https://acme.atlassian.net as Bot, the JQL matches issues, jira.jql does not mention agent-blocked, so a released issue is found again, jira.jql has no `assignee is EMPTY`, so claimed issues are found"
     );
@@ -129,12 +143,12 @@ describe("checkAccess", () => {
     expect(claude.env.JIRA_API_TOKEN).toBeUndefined();
     expect(claude.env.CLAUDE_CONFIG_DIR).toBe("/claude");
     expect(claude.cwd).toBe(worker.home);
-    const remote = calls.find((call) => call.command === "git") as Call;
+    const remote = calls.find((call) => call.args.includes("ls-remote")) as Call;
     expect(remote.args.slice(-3, -1)).toEqual(["ls-remote", "--heads"]);
     expect(formatCheck(checks[0])).toBe("ok    shards: backend");
     expect(detail(checks, "setup")).toBe("no setup commands");
     expect(checksLine(checks)).toBe(
-      "✔ shards backend   ✔ setup none   ✔ jira Bot   ✔ github octocat   ✔ claude claude-test"
+      "✔ shards backend   ✔ setup none   ✔ git Agent   ✔ jira Bot   ✔ github octocat   ✔ claude claude-test"
     );
     expect(checksLine([{ name: "configuration", ok: false, detail: "missing" }])).toBe("✖ configuration");
   });
@@ -180,7 +194,7 @@ describe("checkAccess", () => {
     expect(detail(checks, "shards")).toContain('shard "ghost" is not registered');
     expect(detail(checks, "jira")).toBe("Jira GET /myself failed: 401");
     expect(detail(checks, "github")).toBe("set GH_TOKEN to push branches and open pull requests");
-    expect(formatCheck(checks[2])).toBe("FAIL  jira: Jira GET /myself failed: 401");
+    expect(formatCheck(checks[3])).toBe("FAIL  jira: Jira GET /myself failed: 401");
 
     const empty = deps(setup, {
       jira: jira({ search: async () => [] }),
@@ -194,6 +208,54 @@ describe("checkAccess", () => {
     expect(detail(await checkAccess(unreadable.worker), "github")).toMatch(
       /^cannot read file:\/\/.* with GH_TOKEN: Repository not found$/
     );
+  });
+
+  it("fails when git has no identity for a run's commits, and passes the configured author to git", async () => {
+    const setup = world();
+    const unknown = deps(setup, { replies: { ident: { code: 128, stdout: "", stderr: "Author identity unknown\n" } } });
+    expect(detail(await checkAccess(unknown.worker), "git")).toBe(
+      "git has no author identity for the commits of a run in backend: set git.author in the defaults of worker.yaml or in the project, or user.name and user.email with git config --global"
+    );
+
+    const authored = configOf(`${CONFIG}git:\n  author: { name: Acme Agent, email: agent@acme.example }\n`);
+    const configured = deps({ ...setup, config: authored });
+    expect(detail(await checkAccess(configured.worker), "git")).toBe("a run commits as Agent <agent@acme.example>");
+    const ident = configured.calls.find((call) => call.args[0] === "var") as Call;
+    expect(ident.env.GIT_AUTHOR_NAME).toBe("Acme Agent");
+    expect(ident.env.GIT_COMMITTER_EMAIL).toBe("agent@acme.example");
+
+    const ghost = deps({ ...setup, config: configOf(CONFIG.replace("[backend]", "[ghost]")) });
+    expect(detail(await checkAccess(ghost.worker), "git")).toBe("a run commits as Agent <agent@acme.example>");
+    expect((ghost.calls.find((call) => call.args[0] === "var") as Call).cwd).toBe(setup.home);
+
+    const manifest = loadManifest();
+    saveManifest({
+      ...manifest,
+      shards: manifest.shards.map((shard) => ({ ...shard, access: "read" as const })),
+      projects: {
+        idle: { shards: ["backend"], jira: "ID", worker: { statuses: { claimed: "Doing", released: "Open" } } }
+      }
+    });
+    const empty = deps({ ...setup, config: configOf("version: 2\njira: { site: https://acme.atlassian.net }\n") });
+    const checks = await checkAccess(empty.worker);
+    expect(detail(checks, "git")).toBe("no shard to commit in");
+    expect(checksLine(checks.filter((check) => check.name === "git"))).toBe("✔ git none");
+  });
+
+  it("asks the real git for the identity in the shard's clone", async () => {
+    const setup = world();
+    const { worker } = deps(setup);
+    const realGit: Runner = async (command, args, options) =>
+      args[0] === "var" ? spawnRunner(command, args, options) : worker.run(command, args, options);
+    const env = {
+      ...worker.env,
+      GIT_AUTHOR_NAME: "Real",
+      GIT_AUTHOR_EMAIL: "real@acme.example",
+      GIT_COMMITTER_NAME: "Real",
+      GIT_COMMITTER_EMAIL: "real@acme.example"
+    };
+    const checks = await checkAccess({ ...worker, run: realGit, env });
+    expect(detail(checks, "git")).toBe("a run commits as Real <real@acme.example>");
   });
 
   it("refuses a deliverable shard without a repository URL", async () => {
@@ -385,11 +447,11 @@ describe("checkAccess", () => {
         return { CREATE_ISSUES: true, LINK_ISSUES: true };
       }
     });
-    expect(checkNames(config)).toEqual(["shards", "setup", "jira", "follow-ups", "github", "claude"]);
-    expect(checkNames(setup.config)).toEqual(["shards", "setup", "jira", "github", "claude"]);
+    expect(checkNames(config)).toEqual(["shards", "setup", "git", "jira", "follow-ups", "github", "claude"]);
+    expect(checkNames(setup.config)).toEqual(["shards", "setup", "git", "jira", "github", "claude"]);
     const checks = await checkAccess(deps({ ...setup, config }, { jira: fake }).worker);
     expect(checks.map((check) => check.name)).toEqual(checkNames(config));
-    expect(checks[3]).toEqual({
+    expect(checks[4]).toEqual({
       name: "follow-ups",
       ok: true,
       detail:
