@@ -747,7 +747,9 @@ describe("following pull requests", () => {
       },
       stopped: () => pauses >= 3
     });
-    expect(io.stdout).toBe(`${held}the subscription limit no longer holds, claiming again\nnothing eligible\n`);
+    expect(io.stdout).toBe(
+      `${held}MR-7\tmerged ${setup.url}\nthe subscription limit no longer holds, claiming again\nnothing eligible\n`
+    );
     expect(fake.comments).toEqual([`Merged: ${setup.url}`]);
     expect(original(setup).followUp).toEqual({ repairs: 0, state: "merged" });
   });

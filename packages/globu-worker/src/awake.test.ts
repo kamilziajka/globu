@@ -16,7 +16,20 @@ const alive = (pid: number) => {
 describe("keeping the machine awake", () => {
   it("uses caffeinate on macOS, SetThreadExecutionState through PowerShell on Windows and nothing elsewhere", () => {
     expect(awakeCommand("darwin", 42)).toEqual({ command: "caffeinate", args: ["-i", "-w", "42"] });
-    expect(awakeCommand("linux", 42)).toBeNull();
+    expect(awakeCommand("linux", 42)).toEqual({
+      command: "systemd-inhibit",
+      args: [
+        "--what=idle:sleep",
+        "--who=globu-worker",
+        "--why=globu-worker is cycling",
+        "--mode=block",
+        "tail",
+        "--pid=42",
+        "-f",
+        "/dev/null"
+      ]
+    });
+    expect(awakeCommand("freebsd", 42)).toBeNull();
     const windows = awakeCommand("win32", 42);
     expect(windows?.command).toBe("powershell.exe");
     expect(windows?.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
@@ -61,7 +74,7 @@ describe("keeping the machine awake", () => {
 
   it("starts the helper of the platform for this process", () => {
     const problems: string[] = [];
-    keepAwake("linux", (problem) => problems.push(problem))();
+    keepAwake("freebsd", (problem) => problems.push(problem))();
     expect(problems).toEqual([]);
   });
 });

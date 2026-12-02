@@ -1,6 +1,9 @@
 # Knowledge base update log
 
 ## 2026-12-02
+* [globu-worker](./worker.md#keeping-the-machine-awake): on Linux with systemd the worker keeps the machine awake through `systemd-inhibit --what=idle:sleep --mode=block`, holding `tail --pid=<the worker's pid> -f /dev/null`, so a desktop's automatic suspend waits while it cycles. Before, Linux got no request and no message.
+* [globu-worker](./worker.md#following-its-pull-requests): settling a merged or closed pull request prints a line, such as `SANDBOX-8	merged, moved to Done <url>`. The Ubuntu live test saw a merge settled in the middle of a run only in the log file.
+* `ownerBase` checks that a child folder has an `index.md` before it probes it for `.git` and reads the file. A walk from a file outside any repo lists every folder at each level, and the macOS temp folder of a developer machine held 73,000 folders: the scan of it took 2.3 s instead of 0.2 s, and the stamp and scan tests that walk to the filesystem root timed out under load.
 * [globu-worker](./worker.md#commands): `diagnostics` also packs `manifest.yaml`, where the projects and their `jira` and `worker` keys are, with secrets redacted like the other files. [Architecture](./architecture.md#configuration): a key the registry does not know on a shard or one of its roots is kept when the manifest is saved, like the unknown keys of a project and of the top of the file. Two of the gaps GLOBU-57 left open.
 
 ## 2026-11-24

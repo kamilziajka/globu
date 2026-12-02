@@ -963,6 +963,12 @@ function partialNote(record: RunRecord, status: string | undefined): string {
   return `The merge was partial: the run handed back with Outcome: ${record.outcome}, so ${record.key} stays open${moved}. ${rest}`;
 }
 
+function settledLine(key: string, merged: boolean, partial: boolean, status: string | undefined, urls: string): string {
+  if (!merged) return `${key}\tclosed without merging ${urls}`;
+  if (partial) return `${key}\tmerged, partial so it stays open ${urls}`;
+  return status === undefined ? `${key}\tmerged ${urls}` : `${key}\tmerged, moved to ${status} ${urls}`;
+}
+
 async function settle(deps: WorkerDeps, stored: StoredRun, pulls: PullRequest[], token: string): Promise<void> {
   const { record, dir } = stored;
   const merged = pulls.some((pull) => pull.state === "MERGED");
@@ -975,6 +981,7 @@ async function settle(deps: WorkerDeps, stored: StoredRun, pulls: PullRequest[],
   if (merged && status !== undefined) await deps.jira.transitionTo(record.key, status);
   const fields = { run: record.id, key: record.key, pullRequests: record.pullRequests };
   log().info(merged ? "merged" : "closed", partial ? { ...fields, outcome: record.outcome } : fields);
+  deps.io.out(settledLine(record.key, merged, partial, status, urls));
   for (const pull of pulls) deleteBranch(record, pull, token);
   if (merged && !partial) recordMerged(deps.home, loadRuns(deps.home), record.key, record.pullRequests, deps.now());
   const note = partial ? `Merged: ${urls}\n\n${partialNote(record, status)}` : `Merged: ${urls}`;

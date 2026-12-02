@@ -16,6 +16,21 @@ function windowsScript(pid: number): string {
 
 export function awakeCommand(platform: NodeJS.Platform, pid: number): AwakeCommand | null {
   if (platform === "darwin") return { command: "caffeinate", args: ["-i", "-w", String(pid)] };
+  if (platform === "linux") {
+    return {
+      command: "systemd-inhibit",
+      args: [
+        "--what=idle:sleep",
+        "--who=globu-worker",
+        "--why=globu-worker is cycling",
+        "--mode=block",
+        "tail",
+        `--pid=${pid}`,
+        "-f",
+        "/dev/null"
+      ]
+    };
+  }
   if (platform !== "win32") return null;
   const encoded = Buffer.from(windowsScript(pid), "utf16le").toString("base64");
   return { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded] };
