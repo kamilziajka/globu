@@ -1,5 +1,8 @@
 # Knowledge base update log
 
+## 2026-12-02
+* [globu-worker](./worker.md#commands): `diagnostics` also packs `manifest.yaml`, where the projects and their `jira` and `worker` keys are, with secrets redacted like the other files. [Architecture](./architecture.md#configuration): a key the registry does not know on a shard or one of its roots is kept when the manifest is saved, like the unknown keys of a project and of the top of the file. Two of the gaps GLOBU-57 left open.
+
 ## 2026-11-24
 * [Development](./development.md#continuous-integration): the Review workflow names its model, `claude-haiku-5-5`. Without one it ran the default of the action, the largest model. The repository variable `ANTHROPIC_WORKSPACE_ID` is set again and names the workspace the federation rule authorizes: without it the token exchange is refused with `no_workspace`.
 

@@ -2,13 +2,13 @@ import { z } from "zod";
 import { manifestPath } from "./paths.js";
 import { readConfig, writeConfig } from "./store.js";
 
-const RootSchema = z.object({
+const RootSchema = z.looseObject({
   path: z.string(),
   name: z.string().optional(),
   entry: z.string().optional()
 });
 
-const ShardSchema = z.object({
+const ShardSchema = z.looseObject({
   id: z.string().min(1),
   source: z.object({ type: z.literal("git"), repo: z.string().nullable() }),
   format: z.string(),
