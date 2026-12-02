@@ -81,7 +81,9 @@ export function childBase(dir: string): string | null {
     .readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => path.join(dir, entry.name))
-    .filter((child) => !isRepoRoot(child) && readBaseIndex(child) !== null)
+    .filter(
+      (child) => fs.existsSync(path.join(child, INDEX_FILENAME)) && !isRepoRoot(child) && readBaseIndex(child) !== null
+    )
     .sort();
   return found[0] ?? null;
 }
