@@ -426,6 +426,7 @@ describe("globu-worker", () => {
       "ok    configuration",
       "ok    shards",
       "ok    setup",
+      "ok    git",
       "ok    jira",
       "ok    github",
       "ok    claude",
@@ -666,7 +667,7 @@ describe("globu-worker", () => {
     const during = captureIo(root);
     const jira = idleJira(() => signals.emit("SIGINT"));
     expect(await workerMain(["run"], during, withGithub(), { jira, signals, run: healthy, now: () => AT })).toBe(0);
-    expect(during.stdout.split("\n").slice(5).join("\n")).toBe(
+    expect(during.stdout.split("\n").slice(6).join("\n")).toBe(
       `${STAMP} stopping after the current cycle\n${STAMP} nothing eligible\n`
     );
 
@@ -678,7 +679,7 @@ describe("globu-worker", () => {
     setTimeout(() => later.emit("SIGTERM"), 50);
     expect(await pending).toBe(0);
     expect(Date.now() - started).toBeLessThan(900);
-    expect(paused.stdout.split("\n").slice(5).join("\n")).toBe(
+    expect(paused.stdout.split("\n").slice(6).join("\n")).toBe(
       `${STAMP} nothing eligible\n${STAMP} stopping after the current cycle\n`
     );
   });

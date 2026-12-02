@@ -1,5 +1,8 @@
 # Knowledge base update log
 
+## 2026-12-02
+* [globu-worker](./worker.md#commands): `check` has a `git` line. It asks git for the author and committer identity in the clone of every shard a run can commit in, with the environment of a run and the `git.author` its project and shard entry resolve to, and fails with how to set one when git has none. A fresh Linux machine without `user.name` and `user.email` passed every check of 1.3.0 and then released each issue as `the run made no commits`, since the run's `git commit` stopped with `Author identity unknown`.
+
 ## 2026-11-24
 * [Development](./development.md#continuous-integration): the Review workflow names its model, `claude-haiku-5-5`. Without one it ran the default of the action, the largest model. The repository variable `ANTHROPIC_WORKSPACE_ID` is set again and names the workspace the federation rule authorizes: without it the token exchange is refused with `no_workspace`.
 
