@@ -13,12 +13,13 @@ import {
   type WorkerConfig
 } from "./config.js";
 import { notStarted } from "./exec.js";
+import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { isStatusId, type JiraIssueType } from "./jira.js";
 import { log } from "./logger.js";
-import { deliveryShards, overrideNotes, searchJql } from "./projects.js";
+import { deliveryShards, layoutOf, overrideNotes, searchJql } from "./projects.js";
 import { isTerminal, loadRuns } from "./runs.js";
 import { NO_SHELL, setupShell } from "./shell.js";
-import { checkShards, type WorkerDeps } from "./worker.js";
+import { authorEnv, checkShards, type WorkerDeps } from "./worker.js";
 
 export type Check = { name: string; ok: boolean; detail: string; short?: string };
 type Found = { detail: string; short: string };
@@ -252,6 +253,34 @@ async function setupProbe(deps: WorkerDeps): Promise<Found> {
   return { detail: [`${shell} finds ${programs.join(", ")}`, ...notes].join(", "), short: programs.join(", ") };
 }
 
+const NO_IDENTITY = `set git.author in the defaults of worker.yaml or in the project, or ${GLOBAL_IDENTITY}`;
+
+async function gitProbe(deps: WorkerDeps): Promise<Found> {
+  const { config } = deps;
+  const { shards } = resolveAll();
+  const identities = new Set<string>();
+  const missing = new Set<string>();
+  for (const project of config.projects) {
+    const { targets, secondary } = layoutOf(project, shards);
+    for (const id of new Set([...targets, ...secondary])) {
+      const clone = shards.find((shard) => shard.id === id)?.path;
+      const cwd = clone && fs.existsSync(clone) ? clone : deps.home;
+      const env = { ...scrubbedEnv(deps.env), ...authorEnv(settingsFor(config, project, id).git) };
+      const identity = await gitIdentity(deps.run, cwd, env);
+      if (identity === null) missing.add(id);
+      else identities.add(identity);
+    }
+  }
+  if (missing.size > 0) {
+    throw new Error(
+      `git has no author identity for the commits of a run in ${[...missing].join(", ")}: ${NO_IDENTITY}`
+    );
+  }
+  if (identities.size === 0) return { detail: "no shard to commit in", short: "none" };
+  const names = [...identities].map((identity) => identity.replace(/ <.*$/, ""));
+  return { detail: `a run commits as ${[...identities].join(", ")}`, short: [...new Set(names)].join(", ") };
+}
+
 const FOLLOW_UP_PERMISSIONS: Record<string, string> = { CREATE_ISSUES: "Create issues", LINK_ISSUES: "Link issues" };
 const PROJECT_SAMPLE = 50;
 
@@ -331,7 +360,7 @@ async function followUpsProbe(deps: WorkerDeps): Promise<Found> {
   };
 }
 
-export const CHECK_NAMES = ["shards", "setup", "jira", "follow-ups", "github", "claude"];
+export const CHECK_NAMES = ["shards", "setup", "git", "jira", "follow-ups", "github", "claude"];
 
 export function checkNames(config: WorkerConfig): string[] {
   return followUpSettings(config).length === 0 ? CHECK_NAMES.filter((name) => name !== "follow-ups") : CHECK_NAMES;
@@ -341,6 +370,7 @@ export async function checkAccess(deps: WorkerDeps, onCheck: (check: Check) => v
   const probes: Record<string, () => Promise<Found> | Found> = {
     shards: () => shardsProbe(deps),
     setup: () => setupProbe(deps),
+    git: () => gitProbe(deps),
     jira: () => jiraProbe(deps),
     "follow-ups": () => followUpsProbe(deps),
     github: () => githubProbe(deps),

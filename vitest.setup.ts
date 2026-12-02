@@ -12,6 +12,9 @@ process.env.GIT_CONFIG_NOSYSTEM = "1";
 process.env.GLOBU_TEST_TMP_ROOT ??= os.tmpdir();
 const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(process.env.GLOBU_TEST_TMP_ROOT, "globu-run-")));
 for (const key of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[key] = scratch;
+const gitconfig = path.join(scratch, "gitconfig");
+fs.writeFileSync(gitconfig, "[user]\n\tname = Test\n\temail = test@example.com\n");
+process.env.GIT_CONFIG_GLOBAL = gitconfig;
 
 afterAll(() => {
   try {
