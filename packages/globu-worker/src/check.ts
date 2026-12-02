@@ -13,6 +13,7 @@ import {
   type WorkerConfig
 } from "./config.js";
 import { notStarted } from "./exec.js";
+import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { isStatusId, type JiraIssueType } from "./jira.js";
 import { log } from "./logger.js";
 import { deliveryShards, layoutOf, overrideNotes, searchJql } from "./projects.js";
@@ -252,20 +253,7 @@ async function setupProbe(deps: WorkerDeps): Promise<Found> {
   return { detail: [`${shell} finds ${programs.join(", ")}`, ...notes].join(", "), short: programs.join(", ") };
 }
 
-const IDENT_VARIABLES = ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"];
-const IDENT_DATE_RE = / \d+ [+-]\d{4}$/;
-const NO_IDENTITY =
-  "set git.author in the defaults of worker.yaml or in the project, or user.name and user.email with git config --global";
-
-async function identityIn(deps: WorkerDeps, cwd: string, env: NodeJS.ProcessEnv): Promise<string | null> {
-  const found: string[] = [];
-  for (const variable of IDENT_VARIABLES) {
-    const result = await deps.run("git", ["var", variable], { cwd, env });
-    if (result.code !== 0) return null;
-    found.push(result.stdout.trim().replace(IDENT_DATE_RE, ""));
-  }
-  return found[0];
-}
+const NO_IDENTITY = `set git.author in the defaults of worker.yaml or in the project, or ${GLOBAL_IDENTITY}`;
 
 async function gitProbe(deps: WorkerDeps): Promise<Found> {
   const { config } = deps;
@@ -278,7 +266,7 @@ async function gitProbe(deps: WorkerDeps): Promise<Found> {
       const clone = shards.find((shard) => shard.id === id)?.path;
       const cwd = clone && fs.existsSync(clone) ? clone : deps.home;
       const env = { ...scrubbedEnv(deps.env), ...authorEnv(settingsFor(config, project, id).git) };
-      const identity = await identityIn(deps, cwd, env);
+      const identity = await gitIdentity(deps.run, cwd, env);
       if (identity === null) missing.add(id);
       else identities.add(identity);
     }

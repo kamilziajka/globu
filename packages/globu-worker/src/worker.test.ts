@@ -225,6 +225,7 @@ function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
 }
 
 type Script = {
+  noIdentity?: boolean;
   commit?: boolean;
   companionCommit?: boolean;
   handback?: boolean | string;
@@ -240,6 +241,7 @@ type Script = {
   setup?: { code?: number | null; timedOut?: boolean; stdout?: string; stderr?: string; startError?: string };
 };
 type Calls = {
+  identity?: string[];
   gh: string[][];
   claude: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[];
   setup?: { command: string; cwd: string; env: NodeJS.ProcessEnv; shell: string }[];
@@ -275,6 +277,12 @@ function fakeRunner(script: Script, calls: Calls): Runner {
         shell: command
       });
       return { code: 0, stdout: "", stderr: "", timedOut: false, ...script.setup };
+    }
+    if (command === "git" && args[0] === "var") {
+      calls.identity?.push(options.cwd as string);
+      return script.noIdentity
+        ? { code: 128, stdout: "", stderr: "Author identity unknown\n", timedOut: false }
+        : { code: 0, stdout: "Test <test@example.com> 1764672000 +0000\n", stderr: "", timedOut: false };
     }
     if (command === "gh") {
       calls.gh.push(args);
@@ -1743,6 +1751,14 @@ describe("a worker that serves two projects", () => {
     ]);
     await expect(claimIssue(worker, "OT-1")).rejects.toThrow('shard "unsynced" needs an editable clone');
     expect(jira.store.get("OT-1")?.assignee).toBeNull();
+    const identity: string[] = [];
+    const anonymous = deps(world, jira, fakeRunner({ noIdentity: true }, { gh: [], claude: [], identity })).worker;
+    anonymous.session = true;
+    await expect(claimIssue(anonymous, "MR-7")).rejects.toThrow(
+      "git has no author identity for commits in backend, product: a session commits with this machine's git config, so set user.name and user.email with git config --global, since git.author applies only to the runs the worker starts"
+    );
+    expect(jira.store.get("MR-7")?.assignee).toBeNull();
+    expect(identity).toHaveLength(2);
     const claimed = await claimIssue(worker, "MR-7");
     expect(claimed.record).toMatchObject({ state: "prepared", shard: "backend", driver: "session" });
     expect(claimed.companions.map((other) => other.id)).toEqual(["product"]);
