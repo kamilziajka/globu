@@ -457,10 +457,16 @@ describe("projects", () => {
   });
 
   it("reads contexts as projects and keeps the keys it does not know", () => {
+    const manifest = loadManifest();
     fs.writeFileSync(
       manifestPath(),
       YAML.stringify({
-        ...loadManifest(),
+        ...manifest,
+        shards: manifest.shards.map((shard) =>
+          shard.id === "notes"
+            ? { ...shard, team: "docs", roots: shard.roots.map((root) => ({ ...root, audience: "all" })) }
+            : shard
+        ),
         contexts: { work: ["private"], legacy: ["team-web"] },
         projects: { work: { shards: ["team-*"], jira: "MR", worker: { exclusive: ["gpu"] } } },
         always: ["notes"],
@@ -486,6 +492,8 @@ describe("projects", () => {
       always: ["notes"],
       future: { kept: true }
     });
+    const notes = YAML.parse(read(manifestPath())).shards.find((shard: { id: string }) => shard.id === "notes");
+    expect(notes).toMatchObject({ team: "docs", roots: [{ audience: "all" }] });
   });
 
   it("removing the pinned project clears the pin", () => {

@@ -29,10 +29,11 @@ describe("diagnostics", () => {
     );
   });
 
-  it("packs logs, run records, worker.yaml, merged.json, subscription.json, followups.json and versions, with secrets redacted", async () => {
+  it("packs logs, run records, worker.yaml, manifest.yaml, merged.json, subscription.json, followups.json and versions, with secrets redacted", async () => {
     const home = tempDir();
     write(home, "logs/worker-2026-11-13.log", '{"msg":"command","args":["uses sk-secret-value"]}\n');
     write(home, "worker.yaml", "jira:\n  site: https://acme.atlassian.net # sk-secret-value\n");
+    write(home, "manifest.yaml", "projects:\n  app:\n    jira: MR\n    worker:\n      note: sk-secret-value\n");
     write(
       home,
       "merged.json",
@@ -55,6 +56,7 @@ describe("diagnostics", () => {
       "logs/worker-2026-11-13.log",
       "runs/MR-1-x.json",
       "worker.yaml",
+      "manifest.yaml",
       "merged.json",
       "subscription.json",
       "followups.json",
@@ -64,6 +66,9 @@ describe("diagnostics", () => {
     const dir = unpack(out);
     expect(fs.readFileSync(path.join(dir, "logs/worker-2026-11-13.log"), "utf8")).toContain("uses [redacted]");
     expect(fs.readFileSync(path.join(dir, "worker.yaml"), "utf8")).toContain("# [redacted]");
+    expect(fs.readFileSync(path.join(dir, "manifest.yaml"), "utf8")).toContain(
+      "jira: MR\n    worker:\n      note: [redacted]"
+    );
     expect(JSON.parse(fs.readFileSync(path.join(dir, "runs/MR-1-x.json"), "utf8")).key).toBe("MR-1");
     expect(JSON.parse(fs.readFileSync(path.join(dir, "merged.json"), "utf8"))).toEqual({
       "MR-0": { pullRequests: ["https://github.com/acme/app/pull/7"], mergedAt: "[redacted]" }
