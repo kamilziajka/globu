@@ -685,7 +685,7 @@ The exit code names the event that ended it: 0 for `handed-back` and any other t
 ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 ```
 
-After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed.
+After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
 
 ## Logs and diagnostics
 

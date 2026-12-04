@@ -1,12 +1,12 @@
 ---
 type: "Reference"
 title: "Plugin skills"
-description: "The eight skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
+description: "The nine skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
 ---
 
 # Plugin skills
 
-The `globu` plugin ships eight skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and five are about Jira issues. The knowledge skills and the two issue checks call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills call the `globu-worker` binary, which has to be on the PATH or named by the user.
+The `globu` plugin ships nine skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and six are about Jira issues. The knowledge skills and the two issue checks call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills and `issue-supervise` call the `globu-worker` binary, which has to be on the PATH or named by the user.
 
 | Skill | One line |
 |---|---|
@@ -18,6 +18,7 @@ The `globu` plugin ships eight skills. Each is a `SKILL.md` under `plugins/globu
 | `issue-deliver` | Implement an issue from a brief in a prepared worktree and write a handback |
 | `issue-work` | Take one issue in this session: claim, implement with the person watching, hand back on a yes |
 | `issue-watch` | Watch the manifest's projects from this session: poll, claim up to the cap, one subagent per issue, finish each |
+| `issue-supervise` | Delegate issues through Jira to a worker on another machine and wait for each run over SSH |
 
 ## setup-knowledge-base
 
@@ -66,3 +67,19 @@ The session commands read the projects from `manifest.yaml` in the session's Glo
 Watches the Jira projects of the session's manifest, or the ones the user names, from the current session and delivers the eligible issues as they appear: the supervised counterpart of `globu-worker run`. Claude picks it when the user asks to watch, monitor or keep delivering issues from a project in this session, or to start a worker here.
 
 Each cycle it runs `globu-worker poll`, claims candidates with `globu-worker claim` up to `limits.concurrent` from `worker.yaml`, starts one background subagent per prepared run with the brief and the instruction to follow `issue-deliver`, and when a subagent reports back either finishes the run into pull requests or releases it with the subagent's reason. It waits `poll.every` between cycles, using the session's own loop facility when there is one. It is a loop that lasts as long as the session, not a service: the turn cap and the budget of the headless worker do not exist for a subagent, so the person watching is the cost cap, and it finishes or releases every run in progress before it stops. Two watchers on one project, or a watcher next to `globu-worker run`, are not supported.
+
+## issue-supervise
+
+Delegates issues to a [globu-worker](./worker.md) that cycles on another machine and waits for each run from the current session, without implementing anything here. Claude picks it when the user asks to delegate, hand off or send an issue to the worker on another machine, to supervise or watch a remote worker, or to resume watching an issue it runs.
+
+Jira is the only channel into the worker. The skill marks an issue with `globu-worker delegate <KEY> --session` on this machine and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says on the worker's machine. It then starts `ssh <host> globu-worker events --follow --issue <KEY> --since <seq>` in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question, or what the machine needs, and offers the next step: review the pull request, answer the question in Jira and remove the blocked label, or fix the machine. Progress events are read when the user asks and are not reported one by one.
+
+The host, the user and the command for `globu-worker` on it come from `supervise.yaml` in the session's Globu home, so the skill names no machine:
+
+```yaml
+host: desktop
+user: agent
+command: globu-worker
+```
+
+SSH runs with `BatchMode`, so it needs key authentication. After a dropped connection the skill starts the same command again with `--since` and the last sequence number it read. It keeps no state of its own: after a session restart it reads the issue's events from the start, finds the last `claimed` and either reports the outcome that followed or watches on. It never starts, stops or changes the worker and never runs `once`, `run`, `start` or `retry` on its machine.
