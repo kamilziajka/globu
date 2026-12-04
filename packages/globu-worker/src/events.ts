@@ -75,7 +75,9 @@ export function fileSequence(home: string): Sequence {
     const stored = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) || 0 : 0;
     last = Math.max(last, stored) + 1;
     fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(file, `${last}\n`);
+    const draft = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(draft, `${last}\n`);
+    fs.renameSync(draft, file);
     return last;
   };
 }

@@ -650,7 +650,7 @@ Every event has `seq`, a number that rises by one per event and keeps rising acr
 | `running` | Claude started, and every 30 s while it runs when the turn count changed | `tree` at the start, then `turns` and `costUsd` as the stream reports them: the cost is known at the end of a [segment](#segments) |
 | `pushing` | The run has commits and pushes them | |
 | `handed-back` | The pull requests are open | `pullRequests`, `outcome`, `followUps` when issues were filed |
-| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points`, when the run wrote one |
+| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points`, or the first one anywhere in a handback without that section. A section with no question in it gives none |
 | `conflict`, `checks-failing` | A pull request of the worker entered that state | `pullRequest` |
 | `repair`, `repaired`, `repair-failed` | A repair started and how it ended | `pullRequest`, `attempt`, `reason`, `exhausted` |
 | `needs-human` | The last allowed repair failed | `pullRequest` |
@@ -685,7 +685,7 @@ The exit code names the event that ended it: 0 for `handed-back` and any other t
 ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 ```
 
-After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
+After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
 
 ## Logs and diagnostics
 

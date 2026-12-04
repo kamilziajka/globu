@@ -112,6 +112,7 @@ describe("worker events", () => {
     write(home, "events.seq", "not a number");
     expect(restarted()).toBe(4);
     expect(fileSequence(path.join(home, "fresh"))()).toBe(1);
+    expect(fs.readdirSync(path.join(home, "fresh"))).toEqual(["events.seq"]);
   });
 
   it("reads back the day's events, or every day's after a sequence number, skipping other lines", () => {
