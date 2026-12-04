@@ -101,8 +101,9 @@ function urgency(issue: Issue): number {
 
 function setMessage(issue: Issue, slot: string, time: string, text: string): string[] {
   if (issue.messages.some((message) => message.slot === slot && message.text === text)) return [];
-  const others = issue.messages.filter((message) => message.slot !== slot);
-  issue.messages = [...others, { slot, time, text }].slice(-MESSAGES);
+  const all = [...issue.messages.filter((message) => message.slot !== slot), { slot, time, text }];
+  const question = all.filter((message) => message.slot === QUESTION);
+  issue.messages = [...question, ...all.filter((message) => message.slot !== QUESTION).slice(-MESSAGES)];
   return [`${issue.key} > ${text.split("\n")[0]}`];
 }
 

@@ -211,6 +211,21 @@ describe("sessionList", () => {
     expect(tree(list, { selected: null }).at(-1)).toBe("  MR-3                   released   2 notes");
   });
 
+  it("keeps the question of a release when two newer messages arrive", () => {
+    const list = sessionList();
+    list.run(run("MR-4", { state: "running" }));
+    list.event(event("released", "MR-4", { question: "Here or there?" }));
+    list.run(run("MR-4", { state: "released", reason: "no commits", endedAt: "2026-11-15T12:50:00.000Z" }));
+    list.event(event("notify-failed", "MR-4", { error: "spawn ENOENT" }));
+    list.event(event("branch-deleted", "MR-4", { branch: "agent/MR-4" }));
+    expect(tree(list)).toEqual([
+      "MR-4    released",
+      '├─ 12:41 "Here or there?"',
+      "├─ 12:41 notification failed: spawn ENOENT",
+      "└─ 12:41 branch deleted"
+    ]);
+  });
+
   it("forgets the question of an earlier release when the issue runs again or is released without one", () => {
     const list = sessionList();
     const released = run("MR-4", { state: "released", reason: "no commits", endedAt: "2026-11-15T12:50:00.000Z" });
