@@ -1,6 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-04
+* [globu-worker](./worker.md#commands): the session list of `start` is a tree. An issue shows once, with its pull requests and their repairs, its follow-ups and blockers and at most two messages below it, ordered by urgency, with settled issues gray at the bottom. → and ← open and close an issue, and Enter repairs a selected pull request. Without a terminal, `run` and `start --mode auto` print one line per change of a child, `<time> <KEY> > <child> <state>`. A plan entry that waits on blockers lists them under `blockers` (GLOBU-41).
 * [globu-worker](./worker.md#events): the worker reports a run as typed events with a sequence number. The log file stores them, `notify.command` takes its four notifications from them and `globu-worker events` prints them, with `--follow`, `--since`, `--issue` and `--until` and an exit code that names the outcome, so another machine can wait for a run over SSH (GLOBU-42). New events: `pushing`, `conflict`, `checks-failing`, `needs-human`, progress of a running Claude and a `stopped` for a signal; `released` carries the handback's question. The old `msg` names stay.
 
 ## 2026-12-02

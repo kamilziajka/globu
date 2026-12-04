@@ -16,6 +16,14 @@ export const green = (text: string) => styleText("green", text);
 export const red = (text: string) => styleText("red", text);
 export const gray = (text: string) => styleText("gray", text);
 
+export function branch(last: boolean): string {
+  return last ? "└─ " : "├─ ";
+}
+
+export function trunk(last: boolean): string {
+  return last ? "   " : "│  ";
+}
+
 export function widthOf(screen: Screen): number {
   return screen.columns ?? 100;
 }

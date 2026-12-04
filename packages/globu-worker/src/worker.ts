@@ -100,7 +100,14 @@ export type FollowUpRow = {
   state: FollowUpState;
   repairable: boolean;
 };
-export type PlanEntry = { key: string; summary: string; shard: string | null; action: string };
+export type PlanBlocker = { key: string; status: string; pullRequests: string[] };
+export type PlanEntry = {
+  key: string;
+  summary: string;
+  shard: string | null;
+  action: string;
+  blockers?: PlanBlocker[];
+};
 export type OnceResult = { runs: RunRecord[]; plan: PlanEntry[] };
 
 export type PresentShard = ResolvedShard & { path: string };
@@ -1474,6 +1481,11 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
       entry.action = "skipped, already assigned";
     } else if (options.issue === undefined && waiting.length > 0) {
       entry.action = `waiting on ${waiting.map((blocker) => `${blocker.key} (${blocker.status})`).join(", ")}`;
+      entry.blockers = waiting.map(({ key: blocker, status, pullRequests }) => ({
+        key: blocker,
+        status,
+        pullRequests
+      }));
       say("waiting", { key, on: waiting.map((blocker) => blocker.key) });
     } else if (picked.filter((other) => other.shardId === candidate.shardId).length >= config.limits.perShard) {
       entry.action = `skipped, ${candidate.shardId} has a run already`;

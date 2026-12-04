@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import { register } from "../../globu-core/src/index.js";
 import { captureIo, initRepo, tempDir, write } from "../../testing/index.js";
 import { loadWorkerConfig } from "./config.js";
+import { emit } from "./events.js";
 import type { Runner } from "./exec.js";
 import type { JiraClient, JiraIssue } from "./jira.js";
-import { type Key, PICK_KEYS, parseMode, type ReadKey, start } from "./start.js";
+import { newRun } from "./runs.js";
+import { type Key, narrating, PICK_KEYS, parseMode, type ReadKey, start } from "./start.js";
 import { recordUsage } from "./subscription.js";
 import { CLEAR, HIDE_CURSOR, SHOW_CURSOR } from "./tui.js";
 import { once, type WorkerDeps } from "./worker.js";
@@ -135,6 +137,32 @@ describe("start", () => {
     expect(io.stdout.trim().split("\n")).toEqual(["MR-1\tclaimed", "MR-1\treleased: the run made no commits"]);
   });
 
+  it("without a terminal prints one line per change of a child, named after its issue, and stops listening after", async () => {
+    const { worker, io } = deps(jira([]));
+    const url = "https://github.com/acme/globu-sandbox/pull/5";
+    const record = { ...newRun("MR-4", NOW, { jira: "Bot", github: null }), state: "running" as const };
+    const row = { run: record.id, key: "MR-4", url, number: 5, summary: "Four", repairable: false };
+    const result = await narrating(worker, async (inner) => {
+      inner.onPlan?.([{ key: "MR-4", summary: "Four", shard: "backend", action: "waiting on gpu (held by render)" }]);
+      inner.onRun?.(record);
+      emit("setup", { key: "MR-4", command: "npm ci", outcome: "ok" }, NOW);
+      inner.onFollowUps?.([{ ...row, state: "in review" }]);
+      inner.onFollowUps?.([{ ...row, state: "merged" }]);
+      emit("branch-deleted", { key: "MR-4", branch: "agent/MR-4" }, NOW);
+      return "done";
+    });
+    emit("branch-deleted", { key: "MR-4", branch: "agent/MR-4-other" }, NOW);
+    emit("setup", { key: "MR-4", command: "npm test", outcome: "ok" }, NOW);
+    expect(result).toBe("done");
+    expect(io.stdout.trim().split("\n")).toEqual([
+      "2026-11-13T10:42:00.000Z MR-4 > waiting on gpu (held by render)",
+      "2026-11-13T10:42:00.000Z MR-4 > setup: npm ci ✔",
+      "2026-11-13T10:42:00.000Z MR-4 > globu-sandbox#5 in review",
+      "2026-11-13T10:42:00.000Z MR-4 > globu-sandbox#5 merged",
+      "2026-11-13T10:42:00.000Z MR-4 > branch deleted"
+    ]);
+  });
+
   it("in auto mode on a terminal redraws the table with the day's spend", async () => {
     const { worker } = deps(jira([issue("MR-1", "First")]));
     const view = screen();
@@ -151,7 +179,7 @@ describe("start", () => {
     const last = plain(view.frames.at(-1) as string);
     expect(last.startsWith(plain(CLEAR))).toBe(true);
     expect(last).toContain("globu-worker in auto mode on https://acme.atlassian.net, one issue at a time");
-    expect(last).toContain("MR-1  First  released  the run made no commits");
+    expect(last).toContain("MR-1  First  released  1 note");
     expect(last).toContain("Spent today 0.00 of 40.00 USD, 0 of 5 pull requests open.");
     expect(last).toContain("Ctrl+C stops after the current run");
     expect(last.split("\n")[1]).toBe("✔ jira Bot   ✔ claude claude-…");
@@ -167,9 +195,9 @@ describe("start", () => {
   it("in pick mode moves the selection with the arrows, runs the selected issue on Enter and polls again", async () => {
     const { worker } = deps(jira([issue("MR-1", "First"), issue("MR-2", "Second")]));
     const view = screen();
-    const input = keys("other", "down", "down", "up", "enter", "refresh", "quit");
+    const input = keys("other", "down", "down", "up", "enter", "left", "right", "refresh", "quit");
     await start(worker, { mode: "pick", screen: view, readKey: input.readKey, untilStopped: async () => false });
-    expect(input.read()).toBe(7);
+    expect(input.read()).toBe(9);
     expect(view.frames[0]).toBe(HIDE_CURSOR);
     expect(view.frames.at(-1)).toBe(SHOW_CURSOR);
     const frames = view.frames.slice(1, -1).map(plain);
@@ -179,8 +207,12 @@ describe("start", () => {
     expect(frames.some((frame) => frame.includes("Running MR-2..."))).toBe(true);
     expect(frames[0]).toContain("Polling Jira and GitHub...");
     const last = frames.at(-1) as string;
-    expect(last).toContain("● MR-1  First   available  backend (0 references resolved)");
-    expect(last).toContain("  MR-2  Second  released   the run made no commits");
+    expect(frames.some((frame) => frame.includes("● MR-1  First   available  backend (0 references resolved)"))).toBe(
+      true
+    );
+    expect(frames.some((frame) => frame.includes("● MR-2  Second  released   1 note"))).toBe(true);
+    expect(last).toContain("○ MR-1  First   available  backend (0 references resolved)");
+    expect(last).toContain("● MR-2  Second  released\n  └─ 10:42 the run made no commits");
     expect(last).toContain(PICK_KEYS);
     expect(last).toContain("Spent today 0.00 of 40.00 USD, 0 of 5 pull requests open.");
   });

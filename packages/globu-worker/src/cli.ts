@@ -26,7 +26,7 @@ import { LAUNCHER_COMMAND, launcherMain } from "./launcher.js";
 import { exclusiveHold, type Hold, withLockPid } from "./lock.js";
 import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } from "./logger.js";
 import { smokeNames, smokeTest } from "./smoke.js";
-import { parseMode, type ReadKey, start } from "./start.js";
+import { narrating, parseMode, type ReadKey, start } from "./start.js";
 import { delegate, retry, why } from "./triage.js";
 import { checkLine, checkProgress, type Every, type Screen, widthOf } from "./tui.js";
 import {
@@ -363,7 +363,7 @@ export async function workerMain(
           exitCode = 1;
           return;
         }
-        if (await untilStopped(deps)) exitCode = MACHINE_EXIT;
+        if (await narrating(deps, untilStopped)) exitCode = MACHINE_EXIT;
       });
     });
 

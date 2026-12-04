@@ -12,6 +12,8 @@ function keyOf(sequence: string | undefined, key: readline.Key | undefined): Key
   const name = key?.name ?? sequence;
   if (name === "up" || name === "k") return "up";
   if (name === "down" || name === "j") return "down";
+  if (name === "right" || name === "l") return "right";
+  if (name === "left" || name === "h") return "left";
   if (name === "return" || name === "enter") return "enter";
   if (name === "r") return "refresh";
   if (name === "q" || name === "escape") return "quit";

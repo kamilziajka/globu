@@ -12,7 +12,7 @@ import type { JiraClient } from "./jira.js";
 import { fileLogger, setLogger, silentLogger } from "./logger.js";
 import { mergedIssues } from "./merged.js";
 import { loadRun, loadRuns, newRun, type RunRecord, saveRun } from "./runs.js";
-import { start } from "./start.js";
+import { type Key, start } from "./start.js";
 import { recordUsage } from "./subscription.js";
 import { type FollowUpRow, followUps, loop, once, type WorkerDeps } from "./worker.js";
 
@@ -807,7 +807,7 @@ describe("following pull requests", () => {
     const setup = world({ base: "export const x = 9;\n" });
     const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, claude: "resolve" });
     const frames: string[] = [];
-    const presses: ("enter" | "quit")[] = ["enter", "quit"];
+    const presses: Key[] = ["left", "enter", "right", "down", "enter", "quit"];
     let waits = 0;
     await start(worker, {
       mode: "pick",
@@ -820,9 +820,12 @@ describe("following pull requests", () => {
       untilStopped: async () => false
     });
     const shown = frames.map(plain).join("");
-    expect(shown).toContain("○ MR-7 #7  ");
+    expect(shown).toContain("  MR-7  Change x  conflict\n● └─ backend#7 conflict");
+    expect(shown).toContain("● MR-7  Change x  conflict  1 PR");
+    expect(shown).toContain("● MR-7  Change x  conflict\n○ └─ backend#7 conflict");
     expect(shown).toContain("1 of 5 pull requests open, 1 need a fix.");
-    expect(shown).toContain("Repairing MR-7 #7...");
+    expect(shown).toContain("Repairing backend#7...");
+    expect(shown).toContain("   └─ repair 1 repaired");
     expect(calls.claude).toHaveLength(1);
     expect(git(setup.remote, "show", `${BRANCH}:src/x.ts`)).toBe("export const x = 3;");
   });
