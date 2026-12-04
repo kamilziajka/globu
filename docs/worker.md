@@ -327,9 +327,9 @@ An issue shows once, with what belongs to it below it:
 
 - **Pull requests**, one per repository the run wrote to, named `<repository>#<number>` with the state: `in review`, `conflict`, `checks failing`, `needs human`, `merged` or `closed`, and the URL. Each repair run stands under the pull request it repaired, as `repair 1 running`, `repaired` or `failed: <reason>`.
 - **Follow-ups and blockers**: the [follow-up issues](#follow-up-issues) the run filed, as `follow-up <key>`, and the issues this one [waits](#issues-that-wait) on with their status and their pull requests, as `SANDBOX-5 (In progress), globu-sandbox#7 in review`.
-- **Messages**, at most two per issue, each with its UTC time, a newer one replacing the older: the current step of the run from the worker's [events](#events) (`setup: npm ci ✔`, `claude running, 22 turns, 0.31 USD`), the release reason in full, `waiting on gpu (held by ...)`, a notification that failed, `branch deleted`, and in quotes the question of the handback when a released run asked one. The whole history stays in the log and `run.json`.
+- **Messages**, at most two per issue, each with its UTC time, a newer one replacing the older: the current step of the run from the worker's [events](#events) (`setup: npm ci ✔`, `claude running, 22 turns, 0.31 USD`), the release reason in full, `waiting on gpu (held by ...)`, a notification that failed, `branch deleted` and in quotes the question of the handback when a released run asked one. The whole history stays in the log and `run.json`.
 
-The state of an issue is `available`, `not ready` (a reference is missing), `waiting`, `skipped`, `preparing`, `running` (with its start time), `pushing`, `released`, or the state of its pull requests once it is handed back: the first of `conflict`, `checks failing` and `needs human`, else `in review`, and `merged` or `closed` when all of them are. The handback's [outcome](#the-outcome) stands in the detail.
+The state of an issue is `available`, `not ready` (a reference is missing), `waiting`, `skipped`, `preparing`, `running` (with its start time), `pushing`, `released` or the state of its pull requests once it is handed back: the first of `conflict`, `checks failing` and `needs human`, else `in review`, and `merged` or `closed` when all of them are. The handback's [outcome](#the-outcome) stands in the detail.
 
 Issues are ordered by urgency: those that need the owner first (a pull request in conflict, with failing checks or needing a human, or a release whose handback asked a question), in red, then the ones in a run, the ones in review, the available ones in queue order (`jira.priorityLabel` first, then the search's order), the waiting ones and the rest. Settled issues, with every pull request merged or closed or released without a question, stay at the bottom in gray until the worker quits; a restart begins without them.
 
@@ -638,7 +638,7 @@ Nothing new. The run's working directory is a worktree of the target shard, so w
 
 The worker reports the moments of a run as typed events. The log file, `notify.command` and the session list of `start` all read the same events, and `globu-worker events` prints them, also to another machine over SSH.
 
-Every event has `seq`, a number that rises by one per event and keeps rising across days and restarts (the last one is kept in `events.seq` in the worker's home), `time`, `type`, and `key` and `run` when it belongs to an issue and a run. The rest depends on the type:
+Every event has `seq`, a number that rises by one per event and keeps rising across days and restarts (the last one is kept in `events.seq` in the worker's home), `time` and `type`, plus `key` and `run` when it belongs to an issue and a run. The rest depends on the type:
 
 | Type | When | Fields |
 |---|---|---|
@@ -660,7 +660,7 @@ Every event has `seq`, a number that rises by one per event and keeps rising acr
 | `notify-failed` | `notify.command` did not run | `event`, `url`, `error` |
 | `stopped` | The loop ended | `reason`, `machine`: true for a machine problem, false for `SIGINT` or `SIGTERM` |
 
-A dry run (`once --dry-run`, `poll`, `why`, the background polls of pick mode) emits no events, since nothing happened. The commands the worker runs and its Jira calls are `debug` log lines, not events, and never leave the machine through `events`.
+A dry run (`once --dry-run`, `poll`, `why`) emits no events, since nothing happened. A background poll of pick mode plans as a dry run but still settles pull requests, so it emits their events: `conflict`, `checks-failing`, `merged`, `closed` and `branch-deleted`. The commands the worker runs and its Jira calls are `debug` log lines, not events, and never leave the machine through `events`.
 
 ### The events command
 

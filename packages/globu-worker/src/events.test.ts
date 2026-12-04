@@ -209,4 +209,25 @@ describe("worker events", () => {
     expect(await idle.code).toBe(0);
     expect(idle.lines).toEqual([]);
   });
+
+  it("reads on only from the day of the last stored event, whatever issue it belongs to", async () => {
+    const home = tempDir();
+    const { logs, at } = storing(home);
+    const until = ["handed-back", "released"] as WatchOptions["until"];
+    const empty = watching(logs, { since: 0, follow: true, until });
+    expect(await empty.code).toBe(0);
+    expect(empty.lines).toEqual([]);
+    emit("claimed", { key: "MR-9" }, NOW);
+    at(NEXT_DAY);
+    emit("claimed", { key: "MR-9" }, NEXT_DAY);
+    const watch = watching(logs, { since: 0, follow: true, issue: "MR-7", until }, (round) => {
+      if (round !== 1) return;
+      at(NOW);
+      emit("handed-back", { key: "MR-7" }, NOW);
+      at(NEXT_DAY);
+      emit("released", { key: "MR-7", reason: "no commits" }, NEXT_DAY);
+    });
+    expect(await watch.code).toBe(RELEASED_EXIT);
+    expect(watch.lines.map((line) => line.split(" ")[0])).toEqual(["4"]);
+  });
 });

@@ -142,19 +142,26 @@ function day(date: string): string {
   return date.slice(0, 10);
 }
 
-export function readEvents(logs: string, query: EventQuery): WorkerEvent[] {
+function storedEvents(logs: string, from: string | null): WorkerEvent[] {
   if (!fs.existsSync(logs)) return [];
-  const first = query.from === null ? "" : `${LOG_PREFIX}${query.from}${LOG_SUFFIX}`;
-  const since = query.since ?? 0;
+  const first = from === null ? "" : `${LOG_PREFIX}${from}${LOG_SUFFIX}`;
   return fs
     .readdirSync(logs)
     .filter((name) => name.startsWith(LOG_PREFIX) && name.endsWith(LOG_SUFFIX) && name >= first)
     .sort()
     .flatMap((name) => fs.readFileSync(path.join(logs, name), "utf8").split("\n"))
     .flatMap((line) => eventOf(line) ?? [])
-    .filter((event) => event.seq > since)
-    .filter((event) => query.issue === undefined || event.key === query.issue || event.type === "stopped")
     .sort((a, b) => a.seq - b.seq);
+}
+
+function matching(events: WorkerEvent[], since: number | undefined, issue: string | undefined): WorkerEvent[] {
+  return events
+    .filter((event) => event.seq > (since ?? 0))
+    .filter((event) => issue === undefined || event.key === issue || event.type === "stopped");
+}
+
+export function readEvents(logs: string, query: EventQuery): WorkerEvent[] {
+  return matching(storedEvents(logs, query.from), query.since, query.issue);
 }
 
 function valueText(value: unknown): string {
@@ -180,10 +187,12 @@ export async function watchEvents(deps: WatchDeps, options: WatchOptions): Promi
   let since = options.since;
   let from = options.since === undefined ? day(deps.now().toISOString()) : null;
   for (;;) {
-    for (const event of readEvents(deps.logs, { since, issue: options.issue, from })) {
+    const stored = storedEvents(deps.logs, from);
+    const last = stored.at(-1);
+    if (last !== undefined) from = day(last.time);
+    for (const event of matching(stored, since, options.issue)) {
       deps.out(options.json ? JSON.stringify(event) : formatEvent(event));
       since = event.seq;
-      from = day(event.time);
       if (options.until.includes(event.type)) return EXIT_CODES[event.type] ?? 0;
     }
     if (!options.follow || deps.stopped()) return 0;
