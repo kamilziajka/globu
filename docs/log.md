@@ -1,6 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-04
+* [globu-worker](./worker.md#events): the question of a release is also read under a heading Open questions. Corrected after review.
 * [globu-worker](./worker.md#commands): the question of a release stays next to the two newest messages, and once prints no child lines. Corrected after review.
 * [globu-worker](./worker.md#events): a waiting event of the subscription limit names the limit in limit and the configured percentage in percent. Corrected after review.
 * [globu-worker](./worker.md#events): where the question of a release comes from when the handback has no Open points section, and that the no-gap promise of --since holds for one writing process at a time. Corrected after review.

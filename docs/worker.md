@@ -650,7 +650,7 @@ Every event has `seq`, a number that rises by one per event and keeps rising acr
 | `running` | Claude started, and every 30 s while it runs when the turn count changed | `tree` at the start, then `turns` and `costUsd` as the stream reports them: the cost is known at the end of a [segment](#segments) |
 | `pushing` | The run has commits and pushes them | |
 | `handed-back` | The pull requests are open | `pullRequests`, `outcome`, `followUps` when issues were filed |
-| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points`, or the first one anywhere in a handback without that section. A section with no question in it gives none |
+| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points` (a heading `Open questions` counts too), or the first one anywhere in a handback without that section. A section with no question in it gives none |
 | `conflict`, `checks-failing` | A pull request of the worker entered that state | `pullRequest` |
 | `repair`, `repaired`, `repair-failed` | A repair started and how it ended | `pullRequest`, `attempt`, `reason`, `exhausted` |
 | `needs-human` | The last allowed repair failed | `pullRequest` |
