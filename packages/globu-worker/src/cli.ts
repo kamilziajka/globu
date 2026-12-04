@@ -404,7 +404,10 @@ export async function workerMain(
     .option("--since <seq>", "only events after this sequence number, from every day's log")
     .option("--issue <key>", "only this issue's events, and a stop of the worker")
     .option("--follow", "keep printing new events until SIGINT, SIGTERM or an event of --until")
-    .option("--until <types>", "event types separated by commas that end the command")
+    .option(
+      "--until <types>",
+      "event types separated by commas that end the command; with --follow and --issue the default is handed-back, released, stopped, needs-human and conflict"
+    )
     .option("--json", "print one JSON object per line")
     .action(async (options: { since?: string; issue?: string; follow?: boolean; until?: string; json?: boolean }) => {
       const follow = options.follow === true;
