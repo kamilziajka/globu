@@ -48,6 +48,7 @@ const SETUP_MARKS: Record<string, string> = { started: "…", ok: "✔", failed:
 const SUMMARY_WIDTH = 48;
 const MESSAGES = 2;
 const QUESTION = "question";
+const QUESTION_SLOT = /^question$/;
 const PROGRESS_SLOTS = /^(setup:|running$)/;
 
 export function pullName(url: string): string {
@@ -190,6 +191,7 @@ export function sessionList(): SessionList {
         return [];
       }
       if (record.state !== "handed-back") {
+        dropMessages(issue, QUESTION_SLOT);
         issue.detail = `since ${clock(record.startedAt)} UTC`;
         return [];
       }
@@ -222,8 +224,9 @@ export function sessionList(): SessionList {
         const text = `claude running, ${event.turns} turns, ${(event.costUsd as number).toFixed(2)} USD`;
         return setMessage(issue, "running", event.time, text);
       }
-      if (event.type === "released" && event.question !== undefined) {
-        return setMessage(issue, QUESTION, event.time, `"${event.question}"`);
+      if (event.type === "released") {
+        dropMessages(issue, QUESTION_SLOT);
+        return event.question === undefined ? [] : setMessage(issue, QUESTION, event.time, `"${event.question}"`);
       }
       if (event.type === "notify-failed") {
         return setMessage(issue, "notify", event.time, `notification failed: ${event.error}`);

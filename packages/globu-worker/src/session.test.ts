@@ -209,6 +209,22 @@ describe("sessionList", () => {
     ]);
     expect(tree(list, { selected: null }).at(-1)).toBe("  MR-3                   released   2 notes");
   });
+
+  it("forgets the question of an earlier release when the issue runs again or is released without one", () => {
+    const list = sessionList();
+    const released = run("MR-4", { state: "released", reason: "no commits", endedAt: "2026-11-15T12:50:00.000Z" });
+    const ask = () => list.event(event("released", "MR-4", { question: "Here or there?" }));
+    list.run(run("MR-4", { state: "running" }));
+    ask();
+    list.run(released);
+    expect(tree(list).join("\n")).toContain('12:41 "Here or there?"');
+    list.run(run("MR-4", { state: "running" }));
+    expect(tree(list).join("\n")).not.toContain("Here or there?");
+    ask();
+    list.event(event("released", "MR-4", { reason: "no commits" }));
+    list.run(released);
+    expect(tree(list)).toEqual(["MR-4    released  1 note"]);
+  });
 });
 
 describe("renderTree", () => {
