@@ -1,4 +1,5 @@
 import { CLAUDE_SECRET_VARIABLES, scrubbedEnv, type WorkerConfig } from "./config.js";
+import { emit, type WorkerEvent } from "./events.js";
 import { notStarted, type Runner } from "./exec.js";
 import { log, tail } from "./logger.js";
 import { NO_SHELL, setupShell } from "./shell.js";
@@ -11,10 +12,40 @@ export type NotifyDeps = {
   platform?: NodeJS.Platform;
   run: Runner;
   home: string;
+  now: () => Date;
 };
+
+const LINE_LIMIT = 160;
+
+export function oneLine(text: string): string {
+  const first = text.split("\n")[0];
+  return first.length < text.length || first.length > LINE_LIMIT ? `${first.slice(0, LINE_LIMIT)} …` : first;
+}
 
 export function issueUrl(config: WorkerConfig, key: string): string {
   return `${config.jira.site.replace(/\/+$/, "")}/browse/${key}`;
+}
+
+export function noticeOf(config: WorkerConfig, event: WorkerEvent): Notice | null {
+  const key = event.key as string;
+  if (event.type === "handed-back") {
+    const pulls = event.pullRequests as string[];
+    const met = event.outcome == null ? "" : `, ${event.outcome}`;
+    return { event: event.type, key, url: pulls[0], message: `${key} handed back${met}: ${pulls.join(" ")}` };
+  }
+  if (event.type === "released" && event.environment !== true) {
+    const message = `${key} released: ${oneLine(event.reason as string)}`;
+    return { event: event.type, key, url: issueUrl(config, key), message };
+  }
+  if (event.type === "needs-human") {
+    const url = event.pullRequest as string;
+    return { event: event.type, key, url, message: `${key} needs a person: ${url}` };
+  }
+  if (event.type === "stopped" && event.machine === true) {
+    const message = `globu-worker stopped, the machine needs fixing first: ${oneLine(event.reason as string)}`;
+    return { event: event.type, key, url: issueUrl(config, key), message };
+  }
+  return null;
 }
 
 function notifyEnv(env: NodeJS.ProcessEnv, notice: Notice): NodeJS.ProcessEnv {
@@ -54,6 +85,6 @@ export async function notify(deps: NotifyDeps, notice: Notice): Promise<string |
     problem = (err as Error).message;
   }
   if (problem === null) log().info("notified", fields);
-  else log().warn("notify failed", { ...fields, error: problem });
+  else emit("notify-failed", { ...fields, error: problem }, deps.now());
   return problem;
 }

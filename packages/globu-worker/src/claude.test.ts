@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { backgroundCap, backgroundEnv, claudeArgs, implementPrompt, summarizeStream } from "./claude.js";
+import { backgroundCap, backgroundEnv, claudeArgs, implementPrompt, progressOf, summarizeStream } from "./claude.js";
 import { DENIED_TOOLS } from "./config.js";
 
 describe("backgroundEnv", () => {
@@ -269,5 +269,19 @@ describe("summarizeStream", () => {
       unifiedWindows: { seven_day: { status: "rejected", resetsAt: 1794708000 } }
     });
     expect(summarizeStream(windowRejected).usage[0].utilization).toBe(1);
+  });
+});
+
+describe("progressOf", () => {
+  it("counts the turns of finished segments and the messages of the open one", () => {
+    const assistant = JSON.stringify({ type: "assistant" });
+    const result = (turns?: number, cost?: number) =>
+      JSON.stringify({ type: "result", num_turns: turns, total_cost_usd: cost });
+    expect(progressOf("")).toEqual({ turns: 0, costUsd: 0 });
+    expect(progressOf(`${assistant}\nnot json\n${assistant}`)).toEqual({ turns: 2, costUsd: 0 });
+    expect(progressOf([assistant, result(4, 0.5), assistant, result(), assistant].join("\n"))).toEqual({
+      turns: 5,
+      costUsd: 0.5
+    });
   });
 });

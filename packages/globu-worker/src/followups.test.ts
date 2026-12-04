@@ -5,13 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import { register } from "../../globu-core/src/index.js";
 import { captureIo, git, initRepo, tempDir, write } from "../../testing/index.js";
 import { loadWorkerConfig } from "./config.js";
+import { subscribe, type WorkerEvent } from "./events.js";
 import type { Runner } from "./exec.js";
 import { GAP_MESSAGE, readGaps, runGap } from "./gaps.js";
 import type { JiraClient } from "./jira.js";
 import { fileLogger, setLogger, silentLogger } from "./logger.js";
 import { mergedIssues } from "./merged.js";
 import { loadRun, loadRuns, newRun, type RunRecord, saveRun } from "./runs.js";
-import { start } from "./start.js";
+import { type Key, start } from "./start.js";
 import { recordUsage } from "./subscription.js";
 import { type FollowUpRow, followUps, loop, once, type WorkerDeps } from "./worker.js";
 
@@ -489,6 +490,33 @@ describe("following pull requests", () => {
     );
   });
 
+  it("says once that a pull request is in conflict or has failing checks, and again after it recovered", async () => {
+    const setup = world({ extra: "repairs: 0\n" });
+    const script: Script = { pulls: { [setup.url]: pull(setup.url) } };
+    const { worker } = deps(setup, script);
+    const events: WorkerEvent[] = [];
+    const leave = subscribe((event) => events.push(event));
+    await followUps(worker, false);
+    expect(events).toEqual([]);
+    await followUps(worker, true);
+    await followUps(worker, true);
+    expect(original(setup).alarms).toEqual({ [setup.url]: "conflict" });
+    const failing = [{ name: "verify", conclusion: "FAILURE" }];
+    script.pulls[setup.url] = pull(setup.url, { mergeable: "MERGEABLE", statusCheckRollup: failing });
+    await followUps(worker, true);
+    script.pulls[setup.url] = pull(setup.url, { mergeable: "MERGEABLE" });
+    await followUps(worker, true);
+    expect(original(setup).alarms).toBeUndefined();
+    script.pulls[setup.url] = pull(setup.url);
+    await followUps(worker, true);
+    leave();
+    expect(events.map(({ type, key, pullRequest }) => ({ type, key, pullRequest }))).toEqual([
+      { type: "conflict", key: "MR-7", pullRequest: setup.url },
+      { type: "checks-failing", key: "MR-7", pullRequest: setup.url },
+      { type: "conflict", key: "MR-7", pullRequest: setup.url }
+    ]);
+  });
+
   it("moves a merged issue to done, notes a closed one and only reads in a dry follow-up", async () => {
     const setup = world({ extra: "" });
     const clone = path.join(setup.home, "work/backend");
@@ -566,7 +594,7 @@ describe("following pull requests", () => {
     expect(git(setup.remote, "branch", "--list", BRANCH)).toBe("");
     expect(git(setup.remote, "branch", "--list", "human/topic")).toContain("human/topic");
     expect(events.filter((event) => event.msg.includes("branch"))).toEqual([
-      { msg: "branch deleted", fields: { run: record.id, branch: BRANCH, pullRequest: setup.url } },
+      { msg: "branch deleted", fields: { run: record.id, key: "MR-7", branch: BRANCH, pullRequest: setup.url } },
       {
         msg: "deleting the branch failed",
         fields: {
@@ -779,7 +807,7 @@ describe("following pull requests", () => {
     const setup = world({ base: "export const x = 9;\n" });
     const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, claude: "resolve" });
     const frames: string[] = [];
-    const presses: ("enter" | "quit")[] = ["enter", "quit"];
+    const presses: Key[] = ["left", "enter", "right", "down", "enter", "quit"];
     let waits = 0;
     await start(worker, {
       mode: "pick",
@@ -792,9 +820,12 @@ describe("following pull requests", () => {
       untilStopped: async () => false
     });
     const shown = frames.map(plain).join("");
-    expect(shown).toContain("○ MR-7 #7  ");
+    expect(shown).toContain("  MR-7  Change x  conflict\n● └─ backend#7 conflict");
+    expect(shown).toContain("● MR-7  Change x  conflict  1 PR");
+    expect(shown).toContain("● MR-7  Change x  conflict\n○ └─ backend#7 conflict");
     expect(shown).toContain("1 of 5 pull requests open, 1 need a fix.");
-    expect(shown).toContain("Repairing MR-7 #7...");
+    expect(shown).toContain("Repairing backend#7...");
+    expect(shown).toContain("   └─ repair 1 repaired");
     expect(calls.claude).toHaveLength(1);
     expect(git(setup.remote, "show", `${BRANCH}:src/x.ts`)).toBe("export const x = 3;");
   });

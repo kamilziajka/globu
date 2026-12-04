@@ -1,5 +1,15 @@
 # Knowledge base update log
 
+## 2026-12-04
+* [globu-worker](./worker.md#events): the question of a release is also read under a heading Open questions.
+* [globu-worker](./worker.md#commands): the question of a release stays next to the two newest messages, and once prints no child lines.
+* [globu-worker](./worker.md#events): a waiting event of the subscription limit names the limit in limit and the configured percentage in percent.
+* [globu-worker](./worker.md#events): where the question of a release comes from when the handback has no Open points section, and that the no-gap promise of --since holds for one writing process at a time.
+* [globu-worker](./worker.md#events): a background poll of pick mode settles pull requests and emits their events, only its planning is a dry run.
+* [Plugin skills](./skills.md#issue-supervise): a ninth skill, `issue-supervise`, for a session on another machine than the worker. It delegates issues through Jira with `globu-worker delegate --session`, follows `globu-worker events --follow --issue` over SSH in the background, reports the pull requests, the release reason with the handback's question or what the machine needs and resumes with `--since` after a dropped connection. The host comes from `supervise.yaml` in the session's home. The READMEs, [overview](./overview.md) and [architecture](./architecture.md) list nine skills.
+* [globu-worker](./worker.md#commands): the session list of `start` is a tree. An issue shows once, with its pull requests and their repairs, its follow-ups and blockers and at most two messages below it, ordered by urgency, with settled issues gray at the bottom. → and ← open and close an issue, and Enter repairs a selected pull request. Without a terminal, `run` and `start --mode auto` print one line per change of a child, `<time> <KEY> > <child> <state>`. A plan entry that waits on blockers lists them under `blockers`.
+* [globu-worker](./worker.md#events): the worker reports a run as typed events with a sequence number. The log file stores them, `notify.command` takes its four notifications from them and `globu-worker events` prints them, with `--follow`, `--since`, `--issue` and `--until` and an exit code that names the outcome, so another machine can wait for a run over SSH. New events: `pushing`, `conflict`, `checks-failing`, `needs-human`, progress of a running Claude and a `stopped` for a signal; `released` carries the handback's question. The old `msg` names stay.
+
 ## 2026-12-02
 * [globu-worker](./worker.md#keeping-the-machine-awake): on Linux with systemd the worker keeps the machine awake through `systemd-inhibit --what=idle:sleep --mode=block`, holding `tail --pid=<the worker's pid> -f /dev/null`, so a desktop's automatic suspend waits while it cycles. Before, Linux got no request and no message.
 * [globu-worker](./worker.md#following-its-pull-requests): settling a merged or closed pull request prints a line, such as `SANDBOX-8	merged, moved to Done <url>`. The Ubuntu live test saw a merge settled in the middle of a run only in the log file.

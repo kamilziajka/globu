@@ -6,6 +6,7 @@ import { stopOnGitError } from "../../globu-core/src/git.js";
 import { loadManifest, register, saveManifest, updateShard } from "../../globu-core/src/index.js";
 import { baseIndex, captureIo, git, initRepo, tempDir, write } from "../../testing/index.js";
 import { loadWorkerConfig, type WorkerConfig } from "./config.js";
+import { memorySequence, setSequence, subscribe, type WorkerEvent } from "./events.js";
 import { MachineProblem, type Runner } from "./exec.js";
 import { filedFor } from "./filed.js";
 import type { JiraClient, JiraIssue, NewIssue } from "./jira.js";
@@ -22,9 +23,11 @@ import {
   finishRun,
   loop,
   markerShard,
+  meanwhile,
   nextCycle,
   once,
   type PresentShard,
+  progressReporter,
   registry,
   releaseRun,
   stopOnMachineGit,
@@ -562,8 +565,12 @@ describe("once", () => {
       { window: "five_hour", utilization: 0.75, resetsAt: "2026-11-05T12:00:00.000Z" }
     ]);
 
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
     const held = await notifying(world, [issue("MR-8")], {});
+    leave();
     expect(held.result).toEqual({ runs: [], plan: [] });
+    expect(seen.find((event) => event.type === "waiting")).toMatchObject({ limit: "subscription limit", percent: 70 });
     expect(held.io.stdout).toContain(
       "subscription limit reached: the subscription's five-hour window is at 75 %, the limit is 70 %, it resets at 2026-11-05 12:00 UTC, claiming nothing"
     );
@@ -1936,5 +1943,93 @@ describe("session commands", () => {
     expect(fs.existsSync(path.join(fourth.dir, "tree"))).toBe(false);
     expect(git(world.clones.backend, "worktree", "list").split("\n")).toHaveLength(1);
     expect(givenBack.io.stdout).toContain("MR-8\treleased: the person moved on");
+  });
+});
+
+describe("the events of a run", () => {
+  function listening(): { events: WorkerEvent[]; leave: () => void } {
+    setSequence(memorySequence());
+    const events: WorkerEvent[] = [];
+    return { events, leave: subscribe((event) => events.push(event)) };
+  }
+
+  it("reports a run from the cycle to the hand back, each event with its issue and run", async () => {
+    const world = setup();
+    const { events, leave } = listening();
+    const { record } = await runWith(world, [issue("MR-7")], { commit: true, handback: true });
+    leave();
+    expect(events.map((event) => event.type)).toEqual(["cycle", "claimed", "running", "pushing", "handed-back"]);
+    expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(events[0]).toMatchObject({ dryRun: false, eligible: ["MR-7"] });
+    expect(events[4]).toEqual({
+      seq: 5,
+      time: NOW.toISOString(),
+      type: "handed-back",
+      run: record?.id,
+      key: "MR-7",
+      pullRequests: record?.pullRequests,
+      outcome: null
+    });
+  });
+
+  it("carries the handback's question on the release of a run without commits, and none from a dry run", async () => {
+    const world = setup();
+    const { events, leave } = listening();
+    const handback =
+      "## Summary\n\nNot ready.\n\n## Open points\n\n- hello.js is missing: create it or wait for MR-2? Both work.\n";
+    const jira = fakeJira([issue("MR-8")]);
+    const { worker } = deps(world, jira, fakeRunner({ handback }, { gh: [], claude: [] }));
+    await once(worker, { dryRun: true });
+    expect(events).toEqual([]);
+    await once(worker);
+    leave();
+    expect(events.at(-1)).toMatchObject({
+      type: "released",
+      key: "MR-8",
+      reason: "the run made no commits",
+      environment: false,
+      question: "hello.js is missing: create it or wait for MR-2?"
+    });
+  });
+
+  it("reports the turns and the cost of a running Claude when they change", async () => {
+    const world = setup();
+    const { events, leave } = listening();
+    const { worker } = deps(world, fakeJira([]), fakeRunner({}, { gh: [], claude: [] }));
+    const stream = path.join(world.root, "claude.jsonl");
+    const assistant = JSON.stringify({ type: "assistant", message: { content: [] } });
+    fs.writeFileSync(stream, "");
+    const tick = progressReporter(worker, newRun("MR-7", NOW, { jira: "Bot", github: null }), stream);
+    tick();
+    fs.writeFileSync(stream, `${assistant}\n${assistant}\n`);
+    tick();
+    tick();
+    fs.writeFileSync(stream, `${assistant}\n${assistant}\n${RESULT}\n${assistant}\n`);
+    tick();
+    leave();
+    expect(events.map(({ type, key, turns, costUsd }) => ({ type, key, turns, costUsd }))).toEqual([
+      { type: "running", key: "MR-7", turns: 2, costUsd: 0 },
+      { type: "running", key: "MR-7", turns: 10, costUsd: 1.5 }
+    ]);
+  });
+
+  it("ticks while the work runs and stops when it ends or fails", async () => {
+    let ticks = 0;
+    const tick = () => {
+      ticks += 1;
+    };
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    expect(
+      await meanwhile(
+        5,
+        tick,
+        pause(40).then(() => "done")
+      )
+    ).toBe("done");
+    expect(ticks).toBeGreaterThan(1);
+    const before = ticks;
+    await expect(meanwhile(5, tick, Promise.reject(new Error("broke")))).rejects.toThrow("broke");
+    await pause(20);
+    expect(ticks).toBe(before);
   });
 });

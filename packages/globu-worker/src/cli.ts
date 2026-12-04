@@ -18,6 +18,7 @@ import {
   workerConfigPath
 } from "./config.js";
 import { diagnosticsName, gapLines, writeDiagnostics } from "./diagnostics.js";
+import { fileSequence, OUTCOME_TYPES, parseSince, parseTypes, setSequence, watchEvents } from "./events.js";
 import { spawnRunner } from "./exec.js";
 import { hold, POLL_MS } from "./hold.js";
 import { jiraClient } from "./jira.js";
@@ -25,7 +26,7 @@ import { LAUNCHER_COMMAND, launcherMain } from "./launcher.js";
 import { exclusiveHold, type Hold, withLockPid } from "./lock.js";
 import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } from "./logger.js";
 import { smokeNames, smokeTest } from "./smoke.js";
-import { parseMode, type ReadKey, start } from "./start.js";
+import { narrating, parseMode, type ReadKey, start } from "./start.js";
 import { delegate, retry, why } from "./triage.js";
 import { checkLine, checkProgress, type Every, type Screen, widthOf } from "./tui.js";
 import {
@@ -60,6 +61,9 @@ session's own home, ~/.globu unless GLOBU_HOME says otherwise, and its worker.ya
 Secrets come from JIRA_EMAIL, JIRA_API_TOKEN and GH_TOKEN, in the environment or in <GLOBU_HOME>/secrets.env, where
 the environment wins. The Claude run never sees them, only ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN when set.
 The log is written to <GLOBU_HOME>/logs at the level of --log-level or GLOBU_LOG_LEVEL, info by default.
+events prints what the worker reported, read from the log in GLOBU_HOME: it needs no secrets and no worker.yaml, so
+it runs over SSH from another machine. With --until it exits 0 on a hand back, 10 on a release, 11 on a pull request
+that needs a person and 69 when the worker stopped.
 hold needs no home or worker.yaml: it takes the lock files in GLOBU_LOCK_DIR, ~/.globu/locks by default.`;
 
 type Global = { logLevel?: string };
@@ -80,6 +84,7 @@ function buildDeps(io: Io, given: NodeJS.ProcessEnv, overrides: Overrides, homes
   const level = parseLevel(global.logLevel ?? env.GLOBU_LOG_LEVEL ?? "info");
   const logger = fileLogger({ dir: path.join(homes.home, "logs"), level, secrets: secretValues(env), now });
   setLogger(logger);
+  setSequence(fileSequence(homes.home));
   for (const warning of loaded.warnings) {
     logger.warn(warning);
     io.err(`globu-worker: ${warning}`);
@@ -358,7 +363,7 @@ export async function workerMain(
           exitCode = 1;
           return;
         }
-        if (await untilStopped(deps)) exitCode = MACHINE_EXIT;
+        if (await narrating(deps, untilStopped)) exitCode = MACHINE_EXIT;
       });
     });
 
@@ -391,6 +396,54 @@ export async function workerMain(
       );
       io.out(`wrote ${out} with ${included.length} files: ${included.join(", ")}`);
       for (const line of gapLines(gaps)) io.out(line);
+    });
+
+  program
+    .command("events")
+    .description("print the worker's events from its log, and with --follow the new ones as they are written")
+    .option("--since <seq>", "only events after this sequence number, from every day's log")
+    .option("--issue <key>", "only this issue's events, and a stop of the worker")
+    .option("--follow", "keep printing new events until SIGINT, SIGTERM or an event of --until")
+    .option(
+      "--until <types>",
+      "event types separated by commas that end the command; with --follow and --issue the default is handed-back, released, stopped, needs-human and conflict"
+    )
+    .option("--json", "print one JSON object per line")
+    .action(async (options: { since?: string; issue?: string; follow?: boolean; until?: string; json?: boolean }) => {
+      const follow = options.follow === true;
+      const outcomes = follow && options.issue !== undefined ? OUTCOME_TYPES : [];
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      overrides.signals.once("SIGINT", stop);
+      overrides.signals.once("SIGTERM", stop);
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, ms);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      exitCode = await watchEvents(
+        {
+          logs: path.join(ownHomes(env).home, "logs"),
+          now: overrides.now ?? (() => new Date()),
+          out: io.out,
+          wait: overrides.wait ?? sleep,
+          stopped: () => stopped
+        },
+        {
+          since: options.since === undefined ? undefined : parseSince(options.since),
+          issue: options.issue,
+          follow,
+          until: options.until === undefined ? outcomes : parseTypes(options.until),
+          json: options.json === true
+        }
+      );
     });
 
   program
