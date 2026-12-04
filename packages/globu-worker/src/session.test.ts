@@ -34,6 +34,7 @@ function tree(list: ReturnType<typeof sessionList>, view: object = {}): string[]
 describe("sessionList", () => {
   it("names a pull request after its repository and number", () => {
     expect(pullName(PULL)).toBe("globu-sandbox#7");
+    expect(pullName("file://C:\\remotes\\backend/pull/7")).toBe("backend#7");
   });
 
   it("turns a plan into issues, with blockers as children and a held resource as a message", () => {

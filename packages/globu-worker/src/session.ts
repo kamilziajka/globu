@@ -51,7 +51,7 @@ const QUESTION = "question";
 const PROGRESS_SLOTS = /^(setup:|running$)/;
 
 export function pullName(url: string): string {
-  const parts = url.split("/");
+  const parts = url.split(/[\\/]/);
   return `${parts.at(-3)}#${parts.at(-1)}`;
 }
 
