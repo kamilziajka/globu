@@ -1,8 +1,9 @@
 import { stripVTControlCharacters as plain } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { WorkerEvent } from "./events.js";
 import { newRun, type RunRecord } from "./runs.js";
 import { pullName, renderTree, sessionList } from "./session.js";
+import { green, red } from "./tui.js";
 import type { FollowUpRow, PlanEntry } from "./worker.js";
 
 const NOW = new Date("2026-11-15T12:39:00.000Z");
@@ -269,5 +270,19 @@ describe("renderTree", () => {
       `  └─ kb#2 merged  ${DOCS}`
     ]);
     expect(tree(list, { selected: null })[1]).toBe(`○ └─ globu-sandbox#7 conflict  ${PULL}`);
+  });
+
+  it("paints nothing green without a selection and keeps the red of a pull request that needs a person", () => {
+    const list = sessionList();
+    list.followUps([row("MR-2", PULL, "conflict", true)]);
+    list.run(run("MR-5", { state: "running" }));
+    list.event(event("setup", "MR-5", { command: "npm ci", outcome: "ok" }));
+    vi.stubEnv("FORCE_COLOR", "1");
+    const rendered = renderTree(list, { header: "head", footer: "foot" });
+    const colours = [red(`└─ globu-sandbox#7 conflict  ${PULL}`), green("x").split("x")[0]];
+    vi.unstubAllEnvs();
+    expect(plain(rendered)).toContain("└─ 12:41 setup: npm ci ✔");
+    expect(rendered).toContain(colours[0]);
+    expect(rendered).not.toContain(colours[1]);
   });
 });

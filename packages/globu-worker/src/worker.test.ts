@@ -565,8 +565,12 @@ describe("once", () => {
       { window: "five_hour", utilization: 0.75, resetsAt: "2026-11-05T12:00:00.000Z" }
     ]);
 
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
     const held = await notifying(world, [issue("MR-8")], {});
+    leave();
     expect(held.result).toEqual({ runs: [], plan: [] });
+    expect(seen.find((event) => event.type === "waiting")).toMatchObject({ limit: "subscription limit", percent: 70 });
     expect(held.io.stdout).toContain(
       "subscription limit reached: the subscription's five-hour window is at 75 %, the limit is 70 %, it resets at 2026-11-05 12:00 UTC, claiming nothing"
     );

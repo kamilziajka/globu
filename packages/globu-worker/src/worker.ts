@@ -1379,7 +1379,7 @@ function limitHold(deps: WorkerDeps): LimitHold | null {
   const usage = overLimit(currentUsage(home, deps.env, deps.now()), limit);
   if (usage === null) return null;
   const line = `subscription limit reached: ${holdReason(usage, limit)}, claiming nothing`;
-  return { kind: "subscription limit", line, detail: { ...usage, limit } };
+  return { kind: "subscription limit", line, detail: { ...usage, percent: limit } };
 }
 
 export async function once(deps: WorkerDeps, options: OnceOptions = {}): Promise<OnceResult> {
@@ -1411,7 +1411,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
   if (options.hold !== undefined) options.hold.current = hold;
   if (hold !== null) {
     if (said?.line !== hold.line) {
-      say("waiting", { limit: hold.kind, ...hold.detail }, { msg: `${hold.kind} reached`, level: "warn" });
+      say("waiting", { ...hold.detail, limit: hold.kind }, { msg: `${hold.kind} reached`, level: "warn" });
       io.out(hold.line);
     }
     if (!dryRun && options.issue === undefined && options.repair === undefined) await followUps(deps, true);

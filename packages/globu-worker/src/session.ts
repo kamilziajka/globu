@@ -306,7 +306,14 @@ function childLines(issue: Issue, view: TreeView, all: Pull[]): string[] {
     const lastRepair = rest.length === 0 || rest[0].depth === 0;
     const lead = child.depth === 0 ? branch(last) : `${trunk(last)}${branch(lastRepair)}`;
     const under = child.depth === 0 ? trunk(last) : `${trunk(last)}${trunk(lastRepair)}`;
-    const paint = child.id === view.selected ? green : child.alarm ? red : child.faint ? gray : (text: string) => text;
+    const paint =
+      child.id !== undefined && child.id === view.selected
+        ? green
+        : child.alarm
+          ? red
+          : child.faint
+            ? gray
+            : (text: string) => text;
     return child.text.split("\n").map((line, at) => {
       const mark = at === 0 ? marker(view, child.id, child.id !== undefined) : marker(view, undefined, false);
       return `${mark}${paint(`${at === 0 ? lead : under}${line}`)}`;

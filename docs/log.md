@@ -1,6 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-04
+* [globu-worker](./worker.md#events): a waiting event of the subscription limit names the limit in limit and the configured percentage in percent. Corrected after review.
 * [globu-worker](./worker.md#events): where the question of a release comes from when the handback has no Open points section, and that the no-gap promise of --since holds for one writing process at a time. Corrected after review.
 * [globu-worker](./worker.md#events): a background poll of pick mode settles pull requests and emits their events, only its planning is a dry run. Corrected after review.
 * [Plugin skills](./skills.md#issue-supervise): a ninth skill, `issue-supervise`, for a session on another machine than the worker. It delegates issues through Jira with `globu-worker delegate --session`, follows `globu-worker events --follow --issue` over SSH in the background, reports the pull requests, the release reason with the handback's question or what the machine needs and resumes with `--since` after a dropped connection. The host comes from `supervise.yaml` in the session's home (GLOBU-43). The READMEs, [overview](./overview.md) and [architecture](./architecture.md) list nine skills.
