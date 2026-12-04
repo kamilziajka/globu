@@ -64,7 +64,10 @@ describe("notify", () => {
 
   it("does nothing without a command", async () => {
     const calls: Call[] = [];
-    await notify({ config: config(), env, run: runner({}, calls), home: "/h" }, NOTICE);
+    await notify(
+      { config: config(), env, run: runner({}, calls), home: "/h", now: () => new Date("2026-11-13T10:00:00.000Z") },
+      NOTICE
+    );
     expect(calls).toEqual([]);
   });
 
@@ -73,7 +76,17 @@ describe("notify", () => {
     setLogger(logger);
     const calls: Call[] = [];
     const notifying = config("notify:\n  command: ./tell.sh\n  timeout: 5s");
-    await notify({ config: notifying, env, platform: "linux", run: runner({}, calls), home: "/h" }, NOTICE);
+    await notify(
+      {
+        config: notifying,
+        env,
+        platform: "linux",
+        run: runner({}, calls),
+        home: "/h",
+        now: () => new Date("2026-11-13T10:00:00.000Z")
+      },
+      NOTICE
+    );
     expect(calls).toHaveLength(1);
     const [call] = calls;
     expect(call.command).toBe("sh");
@@ -102,7 +115,8 @@ describe("notify", () => {
       env: { PATH: tempDir() },
       platform,
       run,
-      home: "/h"
+      home: "/h",
+      now: () => new Date("2026-11-13T10:00:00.000Z")
     });
     await notify(deps(runner({ timedOut: true, code: null }, [])), NOTICE);
     await notify(deps(runner({ code: 7, stderr: "no route\n" }, [])), NOTICE);

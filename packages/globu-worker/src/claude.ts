@@ -170,6 +170,21 @@ function parseLine(line: string): StreamEvent | null {
   }
 }
 
+export function progressOf(jsonl: string): { turns: number; costUsd: number } {
+  let done = 0;
+  let open = 0;
+  let costUsd = 0;
+  for (const line of jsonl.split("\n")) {
+    const event = parseLine(line);
+    if (event?.type === "assistant") open += 1;
+    if (event?.type !== "result") continue;
+    done += event.num_turns ?? 0;
+    open = 0;
+    costUsd = event.total_cost_usd ?? costUsd;
+  }
+  return { turns: done + open, costUsd };
+}
+
 export function summarizeStream(jsonl: string, allowedTools: string[] = [], userRules = false): ClaudeSummary {
   const summary: ClaudeSummary = {
     subtype: null,

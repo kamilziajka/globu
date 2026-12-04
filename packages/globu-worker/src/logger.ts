@@ -6,7 +6,8 @@ import type { Fetch } from "./jira.js";
 export const LEVELS = ["error", "warn", "info", "debug"] as const;
 export type Level = (typeof LEVELS)[number];
 export type Fields = Record<string, unknown>;
-export type Logger = Record<Level, (msg: string, fields?: Fields) => void>;
+export type Stamp = { seq: number; type: string };
+export type Logger = Record<Level, (msg: string, fields?: Fields, stamp?: Stamp) => void>;
 export type LoggerOptions = { dir: string; level: Level; secrets: string[]; now: () => Date };
 
 const REDACTED = "[redacted]";
@@ -40,10 +41,13 @@ export function fileLogger(options: LoggerOptions): Logger {
   const threshold = LEVELS.indexOf(options.level);
   const writer =
     (level: Level) =>
-    (msg: string, fields: Fields = {}) => {
-      if (LEVELS.indexOf(level) > threshold) return;
+    (msg: string, fields: Fields = {}, stamp?: Stamp) => {
+      if (stamp === undefined && LEVELS.indexOf(level) > threshold) return;
       const now = options.now();
-      const line = redact(JSON.stringify({ time: now.toISOString(), level, msg, ...fields }), options.secrets);
+      const line = redact(
+        JSON.stringify({ time: now.toISOString(), level, msg, ...stamp, ...fields }),
+        options.secrets
+      );
       fs.mkdirSync(options.dir, { recursive: true });
       fs.appendFileSync(logFile(options.dir, now), `${line}\n`);
     };

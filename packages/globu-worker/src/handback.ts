@@ -66,6 +66,23 @@ function bullets(lines: string[]): string[][] {
   return items;
 }
 
+const OPEN_POINTS_RE = /^open (points|questions)$/i;
+
+export function handbackQuestion(handback: string): string | null {
+  const lines = handback.split(/\r?\n/);
+  const start = lines.findIndex((line) => {
+    const found = heading(line);
+    return found !== null && OPEN_POINTS_RE.test(found.text);
+  });
+  const rest = lines.slice(start + 1);
+  const end = start === -1 ? -1 : rest.findIndex((line) => heading(line) !== null);
+  const scope = end === -1 ? rest : rest.slice(0, end);
+  const asking = scope.find((line) => line.includes("?"));
+  if (asking === undefined) return null;
+  const text = asking.replace(/^\s*[-*+]\s+/, "").trim();
+  return text.slice(0, text.lastIndexOf("?") + 1);
+}
+
 export function parseFollowUps(handback: string): FollowUpItem[] {
   const lines = handback.split(/\r?\n/);
   const start = lines.findIndex((line) => {

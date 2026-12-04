@@ -662,6 +662,62 @@ describe("globu-worker", () => {
     expect(real.stdout).toMatch(/^wrote .*globu-worker-diagnostics-\d{8}T\d{6}Z\.tar\.gz with 3 files/);
   });
 
+  it("prints the events of the log without a worker.yaml or secrets, and follows until a signal or an outcome", async () => {
+    const cwd = tempDir();
+    const home = process.env.GLOBU_HOME as string;
+    const bare = { GLOBU_HOME: home };
+    const line = (seq: number, type: string, key: string, more: object = {}) =>
+      `${JSON.stringify({ time: STAMP, level: "info", msg: type, seq, type, key, ...more })}\n`;
+    const log = path.join(home, "logs/worker-2026-11-15.log");
+    write(home, "logs/worker-2026-11-14.log", line(1, "claimed", "MR-6"));
+    write(home, "logs/worker-2026-11-15.log", line(2, "claimed", "MR-7") + line(3, "claimed", "MR-8"));
+    const now = () => AT;
+
+    const today = captureIo(cwd);
+    expect(await workerMain(["events"], today, bare, { ...quiet(), now })).toBe(0);
+    expect(today.stdout).toBe(`2 ${STAMP} MR-7 claimed\n3 ${STAMP} MR-8 claimed\n`);
+    const since = captureIo(cwd);
+    expect(await workerMain(["events", "--since", "0", "--issue", "MR-6", "--json"], since, bare, quiet())).toBe(0);
+    expect(JSON.parse(since.stdout)).toEqual({ time: STAMP, seq: 1, type: "claimed", key: "MR-6" });
+
+    const real = captureIo(cwd);
+    expect(await workerMain(["events"], real, bare, quiet())).toBe(0);
+    expect(real.stdout).toBe("");
+
+    const followed = captureIo(cwd);
+    const wait = async () => fs.appendFileSync(log, line(4, "released", "MR-7", { reason: "no commits" }));
+    const follow = ["events", "--follow", "--issue", "MR-7"];
+    expect(await workerMain(follow, followed, bare, { ...quiet(), now, wait })).toBe(10);
+    expect(followed.stdout).toBe(`2 ${STAMP} MR-7 claimed\n4 ${STAMP} MR-7 released reason="no commits"\n`);
+    const chosen = captureIo(cwd);
+    const until = ["events", "--follow", "--issue", "MR-7", "--until", "claimed"];
+    expect(await workerMain(until, chosen, bare, { ...quiet(), now })).toBe(0);
+    expect(chosen.stdout).toBe(`2 ${STAMP} MR-7 claimed\n`);
+
+    const signals = new EventEmitter();
+    const stopped = captureIo(cwd);
+    const started = Date.now();
+    const pending = workerMain(["events", "--follow", "--since", "4"], stopped, bare, { signals, now });
+    setTimeout(() => signals.emit("SIGTERM"), 50);
+    expect(await pending).toBe(0);
+    expect(Date.now() - started).toBeLessThan(900);
+    expect(stopped.stdout).toBe("");
+    const early = new EventEmitter();
+    const idle = workerMain(["events", "--follow", "--since", "4"], captureIo(cwd), bare, {
+      signals: early,
+      now,
+      wait: () => new Promise((resolve) => setTimeout(resolve, 5))
+    });
+    early.emit("SIGINT");
+    expect(await idle).toBe(0);
+
+    const refused = captureIo(cwd);
+    expect(await workerMain(["events", "--until", "done"], refused, bare, quiet())).toBe(1);
+    expect(refused.stderr).toContain('unknown event type "done"');
+    expect(await workerMain(["events", "--since", "x"], refused, bare, quiet())).toBe(1);
+    expect(refused.stderr).toContain('invalid sequence number "x"');
+  });
+
   it("loops until a signal arrives, during a cycle or during the pause", async () => {
     const root = prepare();
     const signals = new EventEmitter();

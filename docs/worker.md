@@ -23,6 +23,7 @@ By default the worker never uses the `~/.globu` and `~/.claude` of the person on
 | `secrets.env` | Optional secrets as `KEY=value` lines, see [secrets](#secrets) |
 | `work/<id>` | Editable clones of the shards the worker delivers to, by convention, and where the worker clones a project's shard that has none |
 | `worker.lock` | Held by the command that cycles on this home, see [one process per home](#one-process-per-home) |
+| `events.seq` | The sequence number of the last [event](#events) the worker stored |
 | `subscription.json` | The latest subscription figures from the runs' streams, see [the subscription limit](#the-subscription-limit) |
 | `merged.json` | Every issue whose run had its pull requests merged, but for a [partial merge](#the-outcome), with those pull requests and the merge time, so a pruned run still resolves the issues it [blocks](#issues-that-wait) |
 | `bin` | `globu` and `globu.cmd`, the launchers each Claude run finds first on its `PATH`, see [a run](#a-run) |
@@ -299,6 +300,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record and the paths of the brief, the tree, the handback and the companions |
 | `finish <run-id> [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason |
 | `release <run-id> --reason <text> [--json]` | Give a prepared run's issue back with that reason and remove its worktrees |
+| `events [--since <seq>] [--issue <key>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. Reads only the worker's home and needs no `worker.yaml` or secrets |
 | `hold <resource>[,<resource>] [--wait <duration>] -- <command> [args]` | Takes the lock files of those [exclusive resources](#exclusive-resources), runs the command and deletes them when it ends, passing its exit code through. Needs no `worker.yaml` or secrets. See [hold](#hold) |
 
 Every command takes `--log-level` before its name, as in `globu-worker --log-level debug start`.
@@ -385,7 +387,7 @@ The figure the worker compares is only as fresh as its last run, since nothing e
 
 ## Notifications
 
-Nothing in Jira or GitHub tells the owner of the machine that a run ended. `notify.command` is run on four events:
+Nothing in Jira or GitHub tells the owner of the machine that a run ended. `notify.command` is run on four of the worker's [events](#events):
 
 | Event | When | `GLOBU_URL` |
 |---|---|---|
@@ -592,9 +594,62 @@ A blocker the worker's Jira account cannot see is left out of the links by Jira 
 
 Nothing new. The run's working directory is a worktree of the target shard, so writes there are free. A shard outside the run's project, and a shard with `access: read` inside it, is a read-only clone in the worker's `state.yaml`, so a certain write is blocked and a possible one raises `ask`, which a run with nobody to answer turns into a denial. The other shards of the project are in `write` mode in the worker's own state, which is harmless because that state belongs to the worker alone, and their edits land on a branch through the worktree. The run's session index lists the shards of its project and the manifest's `always` shards, as in any session started in the target's repository. The limits of reading shell commands in [architecture](./architecture.md#shell-commands-in-the-guard) apply: the guard lowers the odds of an unnoticed write to a sibling repository and the footer reports the ones it caught. It is not a sandbox.
 
+## Events
+
+The worker reports the moments of a run as typed events. The log file, `notify.command` and the session list of `start` all read the same events, and `globu-worker events` prints them, also to another machine over SSH.
+
+Every event has `seq`, a number that rises by one per event and keeps rising across days and restarts (the last one is kept in `events.seq` in the worker's home), `time`, `type`, and `key` and `run` when it belongs to an issue and a run. The rest depends on the type:
+
+| Type | When | Fields |
+|---|---|---|
+| `cycle` | A cycle searched Jira | `eligible`, the keys in the order it takes them |
+| `claimed` | The worker claimed an issue | |
+| `waiting` | An issue waits, or the worker claims nothing | `on`: the keys of the blockers, or the holder of an [exclusive resource](#exclusive-resources). Without a key, `limit`: `day cap`, `subscription limit` or `open pull requests`, with its figures |
+| `resumed` | A limit no longer holds | `limit` |
+| `setup` | A setup command started or ended | `shard`, `command`, `outcome`: `started`, `ok`, `failed` or `timed out` |
+| `running` | Claude started, and every 30 s while it runs when the turn count changed | `tree` at the start, then `turns` and `costUsd` as the stream reports them: the cost is known at the end of a [segment](#segments) |
+| `pushing` | The run has commits and pushes them | |
+| `handed-back` | The pull requests are open | `pullRequests`, `outcome`, `followUps` when issues were filed |
+| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points`, when the run wrote one |
+| `conflict`, `checks-failing` | A pull request of the worker entered that state | `pullRequest` |
+| `repair`, `repaired`, `repair-failed` | A repair started and how it ended | `pullRequest`, `attempt`, `reason`, `exhausted` |
+| `needs-human` | The last allowed repair failed | `pullRequest` |
+| `merged`, `closed` | The run's pull requests were settled | `pullRequests`, `outcome` for a partial merge |
+| `branch-deleted` | The branch of a merged pull request was deleted | `branch`, `pullRequest` |
+| `pruned` | Old run directories were removed | `runs`, `keep` |
+| `notify-failed` | `notify.command` did not run | `event`, `url`, `error` |
+| `stopped` | The loop ended | `reason`, `machine`: true for a machine problem, false for `SIGINT` or `SIGTERM` |
+
+A dry run (`once --dry-run`, `poll`, `why`, the background polls of pick mode) emits no events, since nothing happened. The commands the worker runs and its Jira calls are `debug` log lines, not events, and never leave the machine through `events`.
+
+### The events command
+
+`globu-worker events` prints one line per event: the sequence number, the time, the key or `-`, the type, then each field as `name=value`.
+
+```
+412 2026-11-15T12:39:02.118Z KLAYBOY-124 claimed
+413 2026-11-15T12:41:07.530Z KLAYBOY-124 setup shard=klayboy command="npm ci" outcome=ok
+414 2026-11-15T12:41:08.004Z KLAYBOY-124 running tree=/home/agent/.globu/worker/runs/KLAYBOY-124-20261115T123902Z/tree
+415 2026-11-15T12:47:08.011Z KLAYBOY-124 running turns=22 costUsd=0.31
+```
+
+- `--json` prints each event as one JSON object per line instead.
+- `--since <seq>` prints the events after that number, from every day's log. Without it the command starts at the beginning of today's log.
+- `--issue <key>` keeps that issue's events, and a `stopped`, which concerns every issue.
+- `--follow` keeps printing new events until `SIGINT` or `SIGTERM`.
+- `--until <types>` ends the command at the first event of one of those types, separated by commas. With `--follow --issue` and no `--until` it is `handed-back,released,stopped,needs-human,conflict`: an outcome or trouble. Progress is printed and does not end it.
+
+The exit code names the event that ended it: 0 for `handed-back` and any other type (and for a signal or the end of the stored events), 10 for `released`, 11 for `needs-human`, `conflict` and `checks-failing`, 69 for `stopped`. So another machine can wait for a run with nothing listening on the network:
+
+```
+ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
+```
+
+After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed.
+
 ## Logs and diagnostics
 
-The worker writes `logs/worker-YYYY-MM-DD.log` in its home, one JSON object per line with `time`, `level` and `msg`, plus `run` and other fields where they apply. `--log-level` or `GLOBU_LOG_LEVEL` picks `error`, `warn`, `info` (the default) or `debug`. `info` records each cycle, claim, setup command, run start, release and handback; `warn` the start of a hold on the day cap or the subscription limit and failed checks; `error` a failed cycle or release. `debug` adds every command the worker runs (git, gh, claude, setup) with its arguments, working directory, exit code, duration and the last lines of stderr, every Jira call with its method, path, status and duration, and every check. Before a line is written, each secret value from the environment and `secrets.env` and every git `extraheader` is replaced with `[redacted]`.
+The worker writes `logs/worker-YYYY-MM-DD.log` in its home, one JSON object per line with `time`, `level` and `msg`, plus `run` and other fields where they apply. A line that is an [event](#events) also has `seq` and `type` and is written whatever the level, so the log is the event store. Its `msg` is the name the line had before events existed (`handed back`, `branch deleted`, `repair failed`, `notify failed`, `stopping`, `day cap reached`, `hold over`, `holding`), so a search of old and new logs by `msg` finds both. New with events: `setup` is logged at the start and at the end of a command, `running` again while Claude runs, and `pushing`, `conflict`, `checks-failing`, `needs-human` and `stopped` (for a signal) are lines of their own. `--log-level` or `GLOBU_LOG_LEVEL` picks `error`, `warn`, `info` (the default) or `debug`. `info` records each cycle, claim, setup command, run start, release and handback; `warn` the start of a hold on the day cap or the subscription limit and failed checks; `error` a failed cycle or release. `debug` adds every command the worker runs (git, gh, claude, setup) with its arguments, working directory, exit code, duration and the last lines of stderr, every Jira call with its method, path, status and duration, and every check. Before a line is written, each secret value from the environment and `secrets.env` and every git `extraheader` is replaced with `[redacted]`.
 
 To look at a run on another machine, run `globu-worker --log-level debug start` there, reproduce, then `globu-worker diagnostics` and bring the archive back.
 

@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { tempDir, write } from "../../testing/index.js";
 import { type FollowUpSettings, loadWorkerConfig, requireProject, settingsFor } from "./config.js";
 import { FILED_FILE, filedFor, saveFiled } from "./filed.js";
-import { fileFollowUps, followUpSection, parseFollowUps, parseOutcome, SUMMARY_LIMIT } from "./handback.js";
+import {
+  fileFollowUps,
+  followUpSection,
+  handbackQuestion,
+  parseFollowUps,
+  parseOutcome,
+  SUMMARY_LIMIT
+} from "./handback.js";
 import type { JiraClient, NewIssue } from "./jira.js";
 import { type Logger, setLogger, silentLogger } from "./logger.js";
 
@@ -324,5 +331,19 @@ describe("parseOutcome", () => {
     expect(parseOutcome("## Summary\n\nDone. The outcome: unclear.\n")).toBeNull();
     expect(parseOutcome("## Summary\n\nOutcome: fine\n")).toBeNull();
     expect(parseOutcome("")).toBeNull();
+  });
+});
+
+describe("handbackQuestion", () => {
+  it("takes the first question under Open points, up to its last question mark", () => {
+    const handback =
+      "## Summary\n\nWhy not?\n\n## Open points\n\nA note.\n* Create it here or wait? Or both? Either.\n\n## Not done\n\nWhat?";
+    expect(handbackQuestion(handback)).toBe("Create it here or wait? Or both?");
+    expect(handbackQuestion("## Open questions\n\nNothing.\n\n## Not done\n\nWhat?")).toBeNull();
+  });
+
+  it("falls back to the first question anywhere when there is no such section", () => {
+    expect(handbackQuestion("Blocked.\nShould hello.js exist?\n")).toBe("Should hello.js exist?");
+    expect(handbackQuestion("## Summary\n\nDone.\n")).toBeNull();
   });
 });

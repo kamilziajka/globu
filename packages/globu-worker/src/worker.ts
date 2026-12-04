@@ -18,6 +18,7 @@ import {
   type ClaudeSummary,
   claudeArgs,
   implementPrompt,
+  progressOf,
   repairPrompt,
   summarizeStream
 } from "./claude.js";
@@ -32,17 +33,18 @@ import {
   settingsFor,
   type WorkerConfig
 } from "./config.js";
+import { type EventType, emit, type Said, type WorkerEvent } from "./events.js";
 import { MachineProblem, machineFailure, type Runner, runOrThrow } from "./exec.js";
 import { forgetFiled } from "./filed.js";
 import { AWAY_MS, GAP_MESSAGE } from "./gaps.js";
-import { type Carried, fileFollowUps, followUpSection, parseOutcome, unmet } from "./handback.js";
+import { type Carried, fileFollowUps, followUpSection, handbackQuestion, parseOutcome, unmet } from "./handback.js";
 import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { blockersOf, type JiraClient, type JiraHit, type JiraIssue, type JiraUser, matchesStatus } from "./jira.js";
 import { launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
 import { exclusiveHold, type Hold, lockDir } from "./lock.js";
 import { log, tail } from "./logger.js";
 import { mergedIssues, recordMerged } from "./merged.js";
-import { issueUrl, type NotifyEvent, notify } from "./notify.js";
+import { type Notice, noticeOf, notify, oneLine } from "./notify.js";
 import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } from "./projects.js";
 import { type FollowUpState, followUpState, type PullRequest, readPullRequest, repoOf } from "./pulls.js";
 import { extractRefs } from "./refs.js";
@@ -195,13 +197,6 @@ function slug(text: string): string {
     .replace(/-+$/, "");
 }
 
-const LINE_LIMIT = 160;
-
-function oneLine(text: string): string {
-  const first = text.split("\n")[0];
-  return first.length < text.length || first.length > LINE_LIMIT ? `${first.slice(0, LINE_LIMIT)} …` : first;
-}
-
 export function deniedLine(denied: DeniedCall): string {
   const why = [denied.reason, denied.note].filter((part) => part !== undefined).join(" ");
   return why === "" ? oneLine(denied.call) : `${oneLine(denied.call)} - ${why}`;
@@ -336,8 +331,13 @@ function footer(record: RunRecord, now: Date): string {
   return lines.join("\n");
 }
 
-async function tell(deps: WorkerDeps, record: RunRecord, event: NotifyEvent, url: string, message: string) {
-  if (record.driver === "worker") await notify(deps, { event, key: record.key, url, message });
+function emitFor(deps: WorkerDeps, record: RunRecord, type: EventType, fields: Record<string, unknown> = {}) {
+  return emit(type, { run: record.id, key: record.key, ...fields }, deps.now()) as WorkerEvent;
+}
+
+async function tell(deps: WorkerDeps, record: RunRecord, event: WorkerEvent): Promise<void> {
+  const notice = noticeOf(deps.config, event);
+  if (record.driver === "worker" && notice !== null) await notify(deps, notice);
 }
 
 function readHandback(file: string): string | null {
@@ -359,7 +359,12 @@ async function release(
   record.state = "released";
   record.reason = reason;
   endRun(record, deps.now());
-  log().info("released", { run: record.id, key: record.key, reason, environment: record.environment === true });
+  const question = handback === null ? null : handbackQuestion(handback);
+  const event = emitFor(deps, record, "released", {
+    reason,
+    environment: record.environment === true,
+    ...(question === null ? {} : { question })
+  });
   const machine = record.environment
     ? `\n\nThis is a problem with the worker's machine, not with the issue, so it is not labelled ${config.jira.blockedLabel} and the worker stops until the machine is fixed.`
     : "";
@@ -373,9 +378,7 @@ async function release(
   }
   const body = `Released by the Globu worker: ${reason}${machine}\n\n${handbackPart(handback)}${footer(record, deps.now())}`;
   await postComments(deps, record, [{ on: "issue", target: record.key, body }]);
-  if (!record.environment) {
-    await tell(deps, record, "released", issueUrl(config, record.key), `${record.key} released: ${oneLine(reason)}`);
-  }
+  await tell(deps, record, event);
   return record;
 }
 
@@ -523,13 +526,16 @@ export async function runSetup(
   const shell = setupShell(deps.env, deps.platform ?? process.platform);
   if (shell === null) return environmentProblem(record, NO_SHELL);
   for (const { worktree, command } of steps) {
-    log().info("setup", { run: record.id, shard: worktree.shard.id, command });
+    const step = { shard: worktree.shard.id, command };
+    emitFor(deps, record, "setup", { ...step, outcome: "started" });
     const result = await deps.run(shell, ["-c", command], {
       cwd: worktree.tree,
       env: { ...scrubbedEnv(deps.env), ...authorEnv(settings.git), GLOBU_HOME: deps.home },
       timeoutMs: settings.timeout
     });
-    if (result.code === 0 && !result.timedOut) continue;
+    const passed = result.code === 0 && !result.timedOut;
+    emitFor(deps, record, "setup", { ...step, outcome: passed ? "ok" : result.timedOut ? "timed out" : "failed" });
+    if (passed) continue;
     const start = machineFailure(shell, result);
     if (start !== null)
       return environmentProblem(record, `setup command "${command}" in ${worktree.shard.id}: ${start}`);
@@ -655,6 +661,27 @@ async function execute(deps: WorkerDeps, prepared: Prepared): Promise<Outcome> {
   return await runClaude(deps, record, dir, target.tree, prompt, settings);
 }
 
+export const PROGRESS_MS = 30_000;
+
+export async function meanwhile<T>(everyMs: number, tick: () => void, work: Promise<T>): Promise<T> {
+  const timer = setInterval(tick, everyMs);
+  try {
+    return await work;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+export function progressReporter(deps: WorkerDeps, record: RunRecord, streamFile: string): () => void {
+  let said = 0;
+  return () => {
+    const progress = progressOf(fs.readFileSync(streamFile, "utf8"));
+    if (progress.turns === said) return;
+    said = progress.turns;
+    emitFor(deps, record, "running", progress);
+  };
+}
+
 async function runClaude(
   deps: WorkerDeps,
   record: RunRecord,
@@ -668,7 +695,7 @@ async function runClaude(
   fs.writeFileSync(streamFile, "");
   record.state = "running";
   persist(deps, dir, record);
-  log().info("running", { run: record.id, key: record.key, tree: cwd });
+  emitFor(deps, record, "running", { tree: cwd });
   const platform = deps.platform ?? process.platform;
   const bin = launcherDir(deps.home);
   writeLaunchers(bin, process.execPath, WORKER_SCRIPT, platform);
@@ -679,23 +706,27 @@ async function runClaude(
     GLOBU_HOME: deps.home,
     CLAUDE_CONFIG_DIR: deps.claudeConfigDir
   };
-  const result = await deps.run(
-    "claude",
-    claudeArgs({
-      prompt,
-      runDir: dir,
-      maxTurns: claude.maxTurns,
-      maxBudgetUsd: claude.maxBudgetUsd,
-      allowedTools: claude.allowedTools,
-      model: claude.model,
-      pluginDir: claude.pluginDir
-    }),
-    {
-      cwd,
-      env: withDirOnPath(env, bin, platform),
-      timeoutMs: settings.timeout,
-      stdoutFile: streamFile
-    }
+  const result = await meanwhile(
+    PROGRESS_MS,
+    progressReporter(deps, record, streamFile),
+    deps.run(
+      "claude",
+      claudeArgs({
+        prompt,
+        runDir: dir,
+        maxTurns: claude.maxTurns,
+        maxBudgetUsd: claude.maxBudgetUsd,
+        allowedTools: claude.allowedTools,
+        model: claude.model,
+        pluginDir: claude.pluginDir
+      }),
+      {
+        cwd,
+        env: withDirOnPath(env, bin, platform),
+        timeoutMs: settings.timeout,
+        stdoutFile: streamFile
+      }
+    )
   );
   const summary = summarizeStream(
     fs.readFileSync(streamFile, "utf8"),
@@ -741,6 +772,7 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
 
   record.state = "pushing";
   persist(deps, dir, record);
+  emitFor(deps, record, "pushing");
   const token = deps.secrets.githubToken;
   if (token === null) throw new Error("set GH_TOKEN to push branches and open pull requests");
   const handback = written ?? `The run wrote no handback. Its last message:\n\n${outcome?.summary.result ?? "(none)"}`;
@@ -783,9 +815,12 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
     }))
   ]);
   forgetFiled(deps.home, issue.key);
-  log().info("handed back", { run: record.id, key: record.key, pullRequests: record.pullRequests, outcome: met });
-  const message = `${record.key} handed back${met === null ? "" : `, ${met}`}: ${record.pullRequests.join(" ")}`;
-  await tell(deps, record, "handed-back", record.pullRequests[0], message);
+  const event = emitFor(deps, record, "handed-back", {
+    pullRequests: record.pullRequests,
+    outcome: met,
+    ...(keys.length > 0 ? { followUps: keys } : {})
+  });
+  await tell(deps, record, event);
   return record;
 }
 
@@ -944,7 +979,7 @@ function openRuns(home: string): StoredRun[] {
   return loadRuns(home).filter(({ record }) => followingUp(record));
 }
 
-function deleteBranch(record: RunRecord, pull: PullRequest, token: string): void {
+function deleteBranch(deps: WorkerDeps, record: RunRecord, pull: PullRequest, token: string): void {
   if (pull.state !== "MERGED" || pull.head !== record.branch) return;
   const branch = pull.head;
   try {
@@ -958,7 +993,7 @@ function deleteBranch(record: RunRecord, pull: PullRequest, token: string): void
       git([...auth, "push", "--quiet", "origin", "--delete", branch], shard.path);
     }
     if (git(["branch", "--list", branch], shard.path) !== "") git(["branch", "-D", branch], shard.path);
-    log().info("branch deleted", { run: record.id, branch, pullRequest: pull.url });
+    emitFor(deps, record, "branch-deleted", { branch, pullRequest: pull.url });
   } catch (err) {
     log().warn("deleting the branch failed", {
       run: record.id,
@@ -992,14 +1027,30 @@ async function settle(deps: WorkerDeps, stored: StoredRun, pulls: PullRequest[],
   const statuses = project === null ? undefined : settingsFor(deps.config, project).statuses;
   const status = partial ? statuses?.partial : statuses?.done;
   if (merged && status !== undefined) await deps.jira.transitionTo(record.key, status);
-  const fields = { run: record.id, key: record.key, pullRequests: record.pullRequests };
-  log().info(merged ? "merged" : "closed", partial ? { ...fields, outcome: record.outcome } : fields);
+  const fields = { pullRequests: record.pullRequests };
+  emitFor(deps, record, merged ? "merged" : "closed", partial ? { ...fields, outcome: record.outcome } : fields);
   deps.io.out(settledLine(record.key, merged, partial, status, urls));
-  for (const pull of pulls) deleteBranch(record, pull, token);
+  for (const pull of pulls) deleteBranch(deps, record, pull, token);
   if (merged && !partial) recordMerged(deps.home, loadRuns(deps.home), record.key, record.pullRequests, deps.now());
   const note = partial ? `Merged: ${urls}\n\n${partialNote(record, status)}` : `Merged: ${urls}`;
   const body = merged ? note : `Closed without merging: ${urls}`;
   await deliver(deps, dir, record, [{ on: "issue", target: record.key, body }]);
+}
+
+const ALARM_EVENTS: Partial<Record<FollowUpState, EventType>> = {
+  conflict: "conflict",
+  "checks failing": "checks-failing"
+};
+
+function noteAlarm(deps: WorkerDeps, record: RunRecord, url: string, state: FollowUpState): boolean {
+  const { [url]: known, ...others } = record.alarms ?? {};
+  const type = ALARM_EVENTS[state];
+  if (known === type) return false;
+  if (type !== undefined) emitFor(deps, record, type, { pullRequest: url });
+  const alarms = type === undefined ? others : { ...others, [url]: type };
+  if (Object.keys(alarms).length > 0) record.alarms = alarms;
+  else delete record.alarms;
+  return true;
 }
 
 export async function followUps(deps: WorkerDeps, apply: boolean): Promise<FollowUpRow[]> {
@@ -1019,6 +1070,7 @@ export async function followUps(deps: WorkerDeps, apply: boolean): Promise<Follo
       const repairable = (state === "conflict" || state === "checks failing") && repairs < limit;
       const summary = pull.title.replace(`${record.key}: `, "");
       rows.push({ run: record.id, key: record.key, url: pull.url, number: pull.number, summary, state, repairable });
+      if (apply && noteAlarm(deps, record, pull.url, state)) saveRun(stored.dir, record);
     }
     if (apply && pulls.every((pull) => pull.state !== "OPEN")) await settle(deps, stored, pulls, token);
   }
@@ -1222,7 +1274,7 @@ export async function repairPullRequest(
   record.pullRequests = [url];
   const dir = path.join(runsDir(deps.home), record.id);
   persist(deps, dir, record);
-  log().info("repair", { run: record.id, key: record.key, pullRequest: url, attempt });
+  emitFor(deps, record, "repair", { pullRequest: url, attempt });
   const worktrees: Worktree[] = [];
   let problem: string | null;
   try {
@@ -1238,7 +1290,7 @@ export async function repairPullRequest(
   const run = footer(record, deps.now());
   if (problem === null) {
     record.state = "handed-back";
-    log().info("repaired", { run: record.id, key: record.key, pullRequest: url });
+    emitFor(deps, record, "repaired", { pullRequest: url });
     await deliver(deps, dir, record, [
       { on: "pull", target: url, body: `Repaired by the Globu worker.\n\n${run}` },
       { on: "issue", target: record.key, body: `Repaired ${url}.\n\n${run}` }
@@ -1248,7 +1300,7 @@ export async function repairPullRequest(
     record.reason = problem;
     const repairs = record.environment ? failures : failures + 1;
     const exhausted = repairs >= settings.repairs;
-    log().warn("repair failed", { run: record.id, key: record.key, pullRequest: url, reason: problem, exhausted });
+    emitFor(deps, record, "repair-failed", { pullRequest: url, reason: problem, exhausted });
     const next = exhausted ? "It needs a person now." : "The worker will try again.";
     const body = `The Globu worker could not repair this pull request: ${problem}. ${next}\n\n${run}`;
     original.record.followUp = { repairs, state: exhausted ? "needs-human" : "open" };
@@ -1257,7 +1309,7 @@ export async function repairPullRequest(
       { on: "pull", target: url, body, ...(exhausted ? { label: "needs-human" } : {}) },
       { on: "issue", target: record.key, body }
     ]);
-    if (exhausted) await tell(deps, record, "needs-human", url, `${record.key} needs a person: ${url}`);
+    if (exhausted) await tell(deps, record, emitFor(deps, record, "needs-human", { pullRequest: url }));
   }
   persist(deps, dir, record);
   return record;
@@ -1342,22 +1394,24 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
     await postUnposted(deps);
     await reconcile(deps, me);
     const pruned = pruneRuns(home, config.limits.keepRuns, deps.now());
-    if (pruned.length > 0) log().info("pruned", { runs: pruned, keep: config.limits.keepRuns });
+    if (pruned.length > 0) emit("pruned", { runs: pruned, keep: config.limits.keepRuns }, deps.now());
     identity.github = await githubLogin(deps);
   }
+  const say = (type: EventType, fields: Record<string, unknown>, said: Said = {}) =>
+    emit(type, fields, deps.now(), { ...said, stored: !dryRun });
   const hold = limitHold(deps);
   const said = options.hold?.current ?? null;
   if (options.hold !== undefined) options.hold.current = hold;
   if (hold !== null) {
     if (said?.line !== hold.line) {
-      log().warn(`${hold.kind} reached`, hold.detail);
+      say("waiting", { limit: hold.kind, ...hold.detail }, { msg: `${hold.kind} reached`, level: "warn" });
       io.out(hold.line);
     }
     if (!dryRun && options.issue === undefined && options.repair === undefined) await followUps(deps, true);
     return { runs: [], plan: [] };
   }
   if (said !== null) {
-    log().info("hold over", { kind: said.kind });
+    say("resumed", { limit: said.kind }, { msg: "hold over" });
     io.out(`the ${said.kind} no longer holds, claiming again`);
   }
   if (options.repair !== undefined) {
@@ -1388,7 +1442,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
     }
     const open = rows.filter((row) => OPEN_FOLLOW_UPS.has(row.state)).length;
     if (open >= config.limits.openPullRequests) {
-      log().info("holding", { open, cap: config.limits.openPullRequests });
+      say("waiting", { limit: "open pull requests", open, cap: config.limits.openPullRequests }, { msg: "holding" });
       io.out(`holding new issues: ${open} pull requests open, the cap is ${config.limits.openPullRequests}`);
       return { runs: repaired, plan: [] };
     }
@@ -1398,7 +1452,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
     options.issue === undefined
       ? prioritized(await jira.search(searchJql(config), SEARCH_LIMIT), config.jira.priorityLabel)
       : [options.issue];
-  log().info("cycle", { dryRun, eligible: keys });
+  say("cycle", { dryRun, eligible: keys });
   const picked: Claimed[] = [];
   const plan: PlanEntry[] = [];
   const stored = loadRuns(home);
@@ -1420,19 +1474,19 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
       entry.action = "skipped, already assigned";
     } else if (options.issue === undefined && waiting.length > 0) {
       entry.action = `waiting on ${waiting.map((blocker) => `${blocker.key} (${blocker.status})`).join(", ")}`;
-      log().info("waiting", { key, on: waiting.map((blocker) => blocker.key) });
+      say("waiting", { key, on: waiting.map((blocker) => blocker.key) });
     } else if (picked.filter((other) => other.shardId === candidate.shardId).length >= config.limits.perShard) {
       entry.action = `skipped, ${candidate.shardId} has a run already`;
     } else {
       const held = dryRun ? holds.busy(project) : holds.take(project);
       if (held !== null) {
         entry.action = `waiting on ${held}`;
-        log().info("waiting", { key, on: held });
+        say("waiting", { key, on: held });
       } else if (dryRun) {
         entry.action = dryRunAction(candidate);
       } else if (await claim(deps, issue, me)) {
         entry.action = "claimed";
-        log().info("claimed", { key });
+        say("claimed", { key });
         picked.push({ ...candidate, project });
       } else {
         entry.action = "skipped, claimed by someone else";
@@ -1476,17 +1530,20 @@ export function nextCycle(config: WorkerConfig, plan: PlanEntry[]): string {
 
 export type LoopOptions = { sleep: (ms: number) => Promise<void>; stopped: () => boolean };
 
+function interrupted(deps: WorkerDeps): boolean {
+  emit("stopped", { reason: "interrupted", machine: false }, deps.now(), { msg: "stopped", level: "info" });
+  return false;
+}
+
 export async function loop(deps: WorkerDeps, options: LoopOptions): Promise<boolean> {
   const hold: SaidHold = { current: null };
   for (;;) {
     try {
       const broken = (await once(deps, { hold })).runs.find((record) => record.environment);
       if (broken !== undefined) {
-        log().error("stopping", { run: broken.id, reason: broken.reason });
+        const event = emitFor(deps, broken, "stopped", { reason: broken.reason, machine: true });
         deps.io.err(`globu-worker: stopping, the machine needs fixing first: ${broken.reason}`);
-        const message = `globu-worker stopped, the machine needs fixing first: ${oneLine(broken.reason as string)}`;
-        const url = issueUrl(deps.config, broken.key);
-        const problem = await notify(deps, { event: "stopped", key: broken.key, url, message });
+        const problem = await notify(deps, noticeOf(deps.config, event) as Notice);
         if (problem !== null) deps.io.err(`globu-worker: could not send the stopped notification: ${problem}`);
         return true;
       }
@@ -1494,10 +1551,10 @@ export async function loop(deps: WorkerDeps, options: LoopOptions): Promise<bool
       log().error("cycle failed", { error: (err as Error).message });
       deps.io.err(`globu-worker: ${(err as Error).message}`);
     }
-    if (options.stopped()) return false;
+    if (options.stopped()) return interrupted(deps);
     const paused = deps.now();
     await options.sleep(deps.config.poll.every);
-    if (options.stopped()) return false;
+    if (options.stopped()) return interrupted(deps);
     noteGap(deps, paused);
   }
 }

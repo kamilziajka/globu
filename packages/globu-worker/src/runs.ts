@@ -37,6 +37,7 @@ export type RunRecord = {
   wallMs?: number;
   outcome?: "met" | "partial" | "not met";
   unposted?: UnpostedComment[];
+  alarms?: Record<string, string>;
 };
 export type StoredRun = { dir: string; record: RunRecord };
 

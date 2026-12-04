@@ -1,5 +1,8 @@
 # Knowledge base update log
 
+## 2026-12-04
+* [globu-worker](./worker.md#events): the worker reports a run as typed events with a sequence number. The log file stores them, `notify.command` takes its four notifications from them and `globu-worker events` prints them, with `--follow`, `--since`, `--issue` and `--until` and an exit code that names the outcome, so another machine can wait for a run over SSH (GLOBU-42). New events: `pushing`, `conflict`, `checks-failing`, `needs-human`, progress of a running Claude and a `stopped` for a signal; `released` carries the handback's question. The old `msg` names stay.
+
 ## 2026-12-02
 * [globu-worker](./worker.md#keeping-the-machine-awake): on Linux with systemd the worker keeps the machine awake through `systemd-inhibit --what=idle:sleep --mode=block`, holding `tail --pid=<the worker's pid> -f /dev/null`, so a desktop's automatic suspend waits while it cycles. Before, Linux got no request and no message.
 * [globu-worker](./worker.md#following-its-pull-requests): settling a merged or closed pull request prints a line, such as `SANDBOX-8	merged, moved to Done <url>`. The Ubuntu live test saw a merge settled in the middle of a run only in the log file.
