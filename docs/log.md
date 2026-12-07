@@ -1,7 +1,8 @@
 # Knowledge base update log
 
 ## 2026-12-07
-* Documented the local target of issue-supervise in [plugin skills](./skills.md): a supervise.yaml without host watches a worker on the same machine through its GLOBU_HOME, and a missing worker home is reported.
+* Documented the local target of issue-supervise in [plugin skills](./skills.md): a supervise.yaml without host watches a worker on the same machine through its GLOBU_HOME and runs status there before it delegates. A missing worker home is reported.
+* [globu-worker](./worker.md#status): `globu-worker status [--json]` says whether a command that cycles holds `worker.lock`, with its command, pid, host and start time, the projects the home serves, the last cycle and what holds the worker from claiming: the day cap until midnight UTC, the subscription limit until its window resets or the open pull request cap of its last cycle, and the last stop when none runs. It exits 0, 75 or 69, reads only the home and needs no secrets. The [`issue-supervise`](./skills.md#issue-supervise) skill runs it before it delegates.
 
 ## 2026-12-04
 * [globu-worker](./worker.md#events): the question of a release is also read under a heading Open questions.

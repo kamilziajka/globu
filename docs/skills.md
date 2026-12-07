@@ -2,7 +2,7 @@
 type: "Reference"
 title: "Plugin skills"
 description: "The nine skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
-generated: { by: "globu/1.4.0", at: 2026-12-07T14:22:13Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:24:53Z }
 ---
 
 # Plugin skills
@@ -73,9 +73,9 @@ Each cycle it runs `globu-worker poll`, claims candidates with `globu-worker cla
 
 Delegates issues to a [globu-worker](./worker.md) and waits for each run from the current session, without implementing anything here. The worker cycles either on another machine or on this one in its own home. Claude picks it when the user asks to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
 
-Jira is the only channel into the worker. The skill marks an issue with `globu-worker delegate <KEY> --session` on this machine, with the session's home, and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says with the worker's home. It then starts `globu-worker events --follow --issue <KEY> --since <seq>` against the worker's home in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
+Jira is the only channel into the worker. Before it delegates, the skill runs `globu-worker status` against the worker's home and tells the user when no worker runs there or a limit holds it, with the [exit code](./worker.md#status) telling the three apart. It marks an issue with `globu-worker delegate <KEY> --session` on this machine, with the session's home, and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says with the worker's home. It then starts `globu-worker events --follow --issue <KEY> --since <seq>` against the worker's home in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
 
-Where the worker is comes from `supervise.yaml` in the session's Globu home, so the skill names no machine. The file holds one target. For a worker on another machine, or under another account, it names the host, the user and the command for `globu-worker` there, and every `events` and `why` runs through `ssh`:
+Where the worker is comes from `supervise.yaml` in the session's Globu home, so the skill names no machine. The file holds one target. For a worker on another machine, or under another account, it names the host, the user and the command for `globu-worker` there, and every `status`, `events` and `why` runs through `ssh`:
 
 ```yaml
 host: desktop
@@ -90,6 +90,6 @@ home: ~/.globu/worker
 command: globu-worker
 ```
 
-The local form runs `events`, `why` and `status`, when the installed `globu-worker` has it, directly with `GLOBU_HOME` set to that home and `CLAUDE_CONFIG_DIR` emptied so the session's Claude directory does not leak in. Flags, exit codes and resume rules are the same as over SSH. Before it watches anything it checks the home: a directory that is missing or holds no `worker.yaml` is reported as "no worker home at <path>" and nothing is watched, since `events --follow` on a home without logs would wait forever.
+The local form runs `status`, `events` and `why` directly with `GLOBU_HOME` set to that home and `CLAUDE_CONFIG_DIR` emptied so the session's Claude directory does not leak in. Flags, exit codes and resume rules are the same as over SSH. Before it watches anything it checks the home: a directory that is missing or holds no `worker.yaml` is reported as "no worker home at <path>" and nothing is watched, since `events --follow` on a home without logs would wait forever.
 
 SSH runs with `BatchMode`, so it needs key authentication. After a dropped connection or a stopped background command the skill starts the same command again with `--since` and the last sequence number it read. It keeps no state of its own: after a session restart it reads the issue's events from the start, finds the last `claimed` and either reports the outcome that followed or watches on. It never starts, stops or changes the worker and never runs `once`, `run`, `start` or `retry` on its machine.
