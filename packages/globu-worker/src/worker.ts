@@ -460,7 +460,8 @@ async function standDown(deps: WorkerDeps, record: RunRecord, taken: BranchTaken
 
 async function failed(deps: WorkerDeps, record: RunRecord, err: unknown): Promise<RunRecord> {
   if (err instanceof BranchTaken) {
-    if (err.committed.getTime() >= new Date(record.startedAt).getTime()) return await standDown(deps, record, err);
+    const during = err.committed.getTime() >= new Date(record.startedAt).getTime();
+    if (err.open || during) return await standDown(deps, record, err);
     return await release(
       deps,
       record,
@@ -546,11 +547,13 @@ const REJECTED = /\[rejected\].*\((fetch first|non-fast-forward)\)/;
 export class BranchTaken extends Error {
   readonly branch: string;
   readonly committed: Date;
+  readonly open: boolean;
 
-  constructor(branch: string, committed: Date) {
+  constructor(branch: string, committed: Date, open: boolean) {
     super(`another run delivered to the branch ${branch}`);
     this.branch = branch;
     this.committed = committed;
+    this.open = open;
   }
 }
 
@@ -572,7 +575,13 @@ export async function openPullRequest(
     git(["push", "--quiet", "-u", "origin", worktree.branch], worktree.tree, auth);
   } catch (err) {
     if (!REJECTED.test((err as Error).message)) throw err;
-    throw new BranchTaken(worktree.branch, remoteCommitted(worktree, auth));
+    const listed = await deps.run(
+      "gh",
+      ["pr", "list", "--head", worktree.branch, "--state", "open", "--json", "number", "--jq", "length"],
+      { cwd: worktree.tree, env: { ...deps.env, GH_TOKEN: token } }
+    );
+    const open = listed.code === 0 && Number(listed.stdout.trim()) > 0;
+    throw new BranchTaken(worktree.branch, remoteCommitted(worktree, auth), open);
   }
   worktree.pushed = true;
   const args = [

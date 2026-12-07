@@ -241,6 +241,7 @@ type Script = {
   noIdentity?: boolean;
   commit?: boolean;
   raced?: boolean | "stale";
+  branchOpen?: boolean;
   companionCommit?: boolean;
   handback?: boolean | string;
   stream?: string;
@@ -314,6 +315,9 @@ function fakeRunner(script: Script, calls: Calls): Runner {
       calls.gh.push(args);
       if (args[0] === "api") {
         return { code: script.ghLoginFails ? 1 : 0, stdout: "octocat\n", stderr: "", timedOut: false };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return { code: 0, stdout: script.branchOpen ? "1\n" : "0\n", stderr: "", timedOut: false };
       }
       if (script.labelFails && (args[0] === "label" || args[1] === "edit")) {
         return { code: 1, stdout: "", stderr: "HTTP 403: Resource not accessible\n", timedOut: false };
@@ -1804,7 +1808,7 @@ describe("once", () => {
     });
     expect(record).toMatchObject({ state: "released", pullRequests: [] });
     expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
-    expect(calls.gh.filter((args) => args[0] === "pr")).toEqual([]);
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
     expect(jira.store.get("MR-7")).toMatchObject({
       status: "Delivery",
       assignee: "bot",
@@ -1841,8 +1845,23 @@ describe("once", () => {
     expect(record?.reason).toContain(
       "already exists on the remote with commits from an earlier attempt, last committed 2026-10-01T08:00:00.000Z"
     );
-    expect(calls.gh.filter((args) => args[0] === "pr")).toEqual([]);
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
     expect(jira.comments["MR-7"].join("\n")).not.toContain("another run delivered");
+  });
+
+  it("leaves the issue alone when the older branch on the remote has an open pull request", async () => {
+    const world = setup();
+    const { jira, record, calls } = await runWith(world, [issue("MR-7")], {
+      raced: "stale",
+      branchOpen: true,
+      commit: true,
+      handback: true
+    });
+    expect(record).toMatchObject({ state: "released", pullRequests: [] });
+    expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
+    expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
+    expect(jira.comments["MR-7"].join("\n")).not.toContain("Released by the Globu worker");
   });
 
   it("reconciles runs left behind by a restart", async () => {
