@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T18:15:36Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T21:50:55Z }
 ---
 
 # globu-worker
@@ -310,7 +310,7 @@ Secrets come from the environment or from `secrets.env` in `GLOBU_HOME`, and the
 
 The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHUB_TOKEN`) for the push and `gh`, `GLOBU_GIT_TOKEN` for the clones Globu owns. The Claude process gets none of them: the worker strips `JIRA_EMAIL`, `JIRA_API_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `GLOBU_GIT_TOKEN` and `GLOBU_GIT_USER` from its environment sets `GLOBU_HOME` and `CLAUDE_CONFIG_DIR` to the worker's own and sets `GLOBU_WORKER_RUN=1`, which keeps [the delivery note](./globu-cli.md#the-delivery-note) out of the run. How Claude authenticates is the worker's Claude config dir's business: a login made in that config dir, or `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the environment or in `secrets.env`. Those two are the only secrets passed on to Claude.
 
-A git call that needs the GitHub or git token gets it as an `Authorization` header through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in its environment, never on its command line, so neither the process list nor an error shows it. The error of a failed git or `gh` command names the command with its arguments and the end of its stderr, with every secret value, its basic auth form and any `Authorization` header replaced with `[redacted]` where the error is made. A release reason passes through the same redaction, so the Jira comment, the `once` line on stdout, `reason` in `run.json`, the event, the notification and the diagnostics bundle carry no secret.
+A git call that needs the GitHub or git token gets it as an `Authorization` header through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in its environment, never on its command line, so neither the process list nor an error shows it. Those entries follow the `GIT_CONFIG_*` entries the environment already has, so config a runner passes the same way still applies. The error of a failed git or `gh` command names the command with its arguments and its stderr, with every secret value, its basic auth form for `x-access-token` and, for `GLOBU_GIT_TOKEN`, for `GLOBU_GIT_USER` and any `Authorization` header replaced with `[redacted]` where the error is made. A release reason passes through the same redaction, so the Jira comment, the `once` line on stdout, `reason` in `run.json`, the event, the notification and the diagnostics bundle carry no secret.
 
 ## Commands
 
