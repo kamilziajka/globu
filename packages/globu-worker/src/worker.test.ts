@@ -1302,7 +1302,7 @@ describe("once", () => {
     );
     expect(labelled.record).toMatchObject({ state: "handed-back", profile: "fable" });
     const args = labelled.calls.claude[0].args.join(" ");
-    expect(args).toContain("--model claude-fable-5-1");
+    expect(args).toContain("--model claude-fable-5-2");
     expect(args).toContain("--max-budget-usd 5");
 
     const plain = await runWith(world, [issue("MR-2")], { commit: true, handback: true }, { issue: "MR-2" });
@@ -2261,7 +2261,7 @@ describe("session commands", () => {
     expect((await claimIssue(worker, "MR-7")).model).toBe("claude-haiku-5-5");
     world.config.projects[0].worker.shards = { backend: { claude: { model: "claude-sonnet-5-5" } } };
     expect((await claimIssue(worker, "MR-8")).model).toBe("claude-sonnet-5-5");
-    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-1");
+    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-2");
   });
 
   it("releases a prepared run that made no commits, failed to push or was given back", async () => {
