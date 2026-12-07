@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T18:12:06Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T18:16:07Z }
 ---
 
 # globu-worker
@@ -782,14 +782,14 @@ ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 
 #### Following a set of issues
 
-With `--follow`, two or more `--issue` keys and no `--until`, the command follows the keys as one set, such as the issues of a plan chained with `Blocks` links. It keeps a state per issue from every event of the set in the logs, those before `--since` included, and returns only when the set needs a person or is finished. A hand back alone does not end it while other issues of the set can still run.
+With `--follow`, two or more `--issue` keys and no `--until`, the command follows the keys as one set, such as the issues of a plan chained with `Blocks` links. It keeps a state per issue built from the events of the set: with `--since`, from every event of the set in every day's log, those before `--since` included, and without it from today's log alone. It returns only when the set needs a person or is finished. A hand back alone does not end it while other issues of the set can still run.
 
 | Exit code | When |
 |---|---|
-| 0 | Every issue of the set is merged or closed, or a signal ended the command |
+| 0 | Every issue of the set is merged or closed, or a signal ended the command. A [partial merge](#the-outcome) does not count, since its issue stays open |
 | 10 | An issue of the set was released |
 | 11 | A pull request of the set has a `conflict` or `needs-human` |
-| 12 | Only merges hold the set: every open issue is handed back or waits on a blocker, and at least one is handed back |
+| 12 | Only merges hold the set: at least one open issue is handed back and every other waits only on issues of the set that are handed back or held the same way. An issue that waits on a key outside the set keeps the command running |
 | 69 | The worker stopped |
 
 Exit 12 fires when the set becomes held, not while it stays held, so a command started again with `--since` after it waits for the next change instead of returning at once. When it returns it prints one line per issue after the events, or with `--json` one object `{"summary": {"issues": [...], "held": ..., "merge": [...]}}`:
@@ -801,7 +801,7 @@ KLAYBOY-126 waiting on KLAYBOY-125
 held only by merges, merge in this order: KLAYBOY-125
 ```
 
-An issue reads `not seen by the worker yet`, `running`, `queued behind <hold>`, `waiting on <keys>`, `handed back, waiting for your merge`, `checks failing, the worker repairs it`, `needs a person`, `released: <reason>`, `merged` or `closed without a merge`. The merge order puts first the pull requests that another issue of the set waits on, then the rest in the order of `--issue`.
+An issue reads `not seen by the worker yet`, `running`, `queued behind <hold>`, `waiting on <keys>`, `handed back, waiting for your merge`, `checks failing, the worker repairs it` (also after a failed repair that is not the last allowed one), `needs a person`, `released: <reason>`, `merged`, `merged as partial, the issue stays open` or `closed without a merge`. The merge order puts first the pull requests that another issue of the set waits on, then the rest in the order of `--issue`.
 
 After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine over SSH, or on the same machine with `GLOBU_HOME` set to the worker's home.
 
