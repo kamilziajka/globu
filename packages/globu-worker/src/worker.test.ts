@@ -11,7 +11,7 @@ import { MachineProblem, type Runner } from "./exec.js";
 import { filedFor } from "./filed.js";
 import type { JiraClient, JiraIssue, NewIssue } from "./jira.js";
 import { type Logger, setLogger, silentLogger } from "./logger.js";
-import { loadRuns, newRun, type RunRecord, runsDir, saveRun } from "./runs.js";
+import { loadRun, loadRuns, newRun, type RunRecord, runsDir, saveRun } from "./runs.js";
 import { setupShell } from "./shell.js";
 import { loadSubscription, recordUsage } from "./subscription.js";
 import {
@@ -951,6 +951,46 @@ describe("once", () => {
     expect(jira.comments["MR-7"][0]).toContain(
       ": 94 turns in 3 segments, 2.25 USD, 0.0 min, 3.5 min of it in the model API."
     );
+  });
+
+  it("names the model the run was started with and the one the stream reported", async () => {
+    const world = setup();
+    world.config.defaults.claude = { ...world.config.defaults.claude, model: "opus" };
+    const init = JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5" });
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
+    const { jira, calls, record } = await runWith(world, [issue("MR-7")], {
+      commit: true,
+      handback: true,
+      stream: `${init}\n${RESULT}`
+    });
+    leave();
+    expect(calls.claude[0].args).toContain("opus");
+    expect(record?.model).toEqual({ requested: "opus", reported: "claude-opus-5-5" });
+    const stored = loadRun(world.home, (record as RunRecord).id).record;
+    expect(stored.model).toEqual({ requested: "opus", reported: "claude-opus-5-5" });
+    expect(jira.comments["MR-7"][0]).toContain("GitHub octocat on opus (claude-opus-5-5): 9 turns");
+    const body = fs.readFileSync(path.join(runsDir(world.home), stored.id, "pull-request-backend.md"), "utf8");
+    expect(body).toContain("on opus (claude-opus-5-5): 9 turns");
+    expect(seen.find((event) => event.type === "running")).toMatchObject({ model: "opus" });
+    expect(seen.find((event) => event.type === "handed-back")).toMatchObject({ model: "opus (claude-opus-5-5)" });
+  });
+
+  it("names the model the stream reported when none is set and leaves it out when neither is known", async () => {
+    const world = setup();
+    const init = JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-5-5" });
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
+    const reported = await runWith(world, [issue("MR-7")], { stream: `${init}\n${RESULT}` });
+    leave();
+    expect(reported.record?.model).toEqual({ reported: "claude-sonnet-5-5" });
+    expect(reported.jira.comments["MR-7"][0]).toContain("GitHub octocat on claude-sonnet-5-5: 9 turns");
+    expect(seen.find((event) => event.type === "running")).not.toHaveProperty("model");
+    expect(seen.find((event) => event.type === "released")).toMatchObject({ model: "claude-sonnet-5-5" });
+
+    const unknown = await runWith(world, [issue("MR-8")], {});
+    expect(loadRun(world.home, (unknown.record as RunRecord).id).record).not.toHaveProperty("model");
+    expect(unknown.jira.comments["MR-8"][0]).toContain("GitHub octocat: 9 turns");
   });
 
   it("opens a plain pull request without labels or a commit author and notes a run without a last message", async () => {
@@ -2020,14 +2060,17 @@ describe("session commands", () => {
     const noHandback = session(world, [issue("MR-6")]);
     const third = await claimIssue(noHandback.worker, "MR-6");
     commitIn(third.tree as string, "src/new.ts");
-    const handed = await finishRun(noHandback.worker, third.record.id);
+    const handed = await finishRun(noHandback.worker, third.record.id, "claude-opus-5-5");
     expect(handed.state).toBe("handed-back");
+    expect(handed.model).toEqual({ reported: "claude-opus-5-5" });
     expect(noHandback.jira.comments["MR-6"][0]).toContain("The run wrote no handback. Its last message:\n\n(none)");
+    expect(noHandback.jira.comments["MR-6"][0]).toContain("from a Claude Code session on claude-opus-5-5, 0.0 min.");
 
     const givenBack = session(world, [issue("MR-8")]);
     const fourth = await claimIssue(givenBack.worker, "MR-8");
-    const released = await releaseRun(givenBack.worker, fourth.record.id, "the person moved on");
+    const released = await releaseRun(givenBack.worker, fourth.record.id, "the person moved on", "claude-haiku-5-5");
     expectReleased(givenBack.jira, released, "the person moved on");
+    expect(released.model).toEqual({ reported: "claude-haiku-5-5" });
     expect(fs.existsSync(path.join(fourth.dir, "tree"))).toBe(false);
     expect(git(world.clones.backend, "worktree", "list").split("\n")).toHaveLength(1);
     expect(givenBack.io.stdout).toContain("MR-8\treleased: the person moved on");

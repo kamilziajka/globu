@@ -68,6 +68,7 @@ export type ClaudeSummary = {
   apiMs: number;
   segments: number;
   usage: UsageWindow[];
+  model: string | null;
 };
 
 type RateWindow = { status?: string; utilization?: number; resetsAt?: number };
@@ -77,6 +78,7 @@ type ToolResult = { type: string; content?: unknown; is_error?: boolean; tool_us
 type StreamEvent = {
   type: string;
   subtype?: string;
+  model?: string;
   is_error?: boolean;
   total_cost_usd?: number;
   num_turns?: number;
@@ -170,19 +172,27 @@ function parseLine(line: string): StreamEvent | null {
   }
 }
 
-export function progressOf(jsonl: string): { turns: number; costUsd: number } {
+function initModel(event: StreamEvent | null): string | undefined {
+  return event?.type === "system" && event.subtype === "init" ? event.model : undefined;
+}
+
+export type Progress = { turns: number; costUsd: number; model?: string };
+
+export function progressOf(jsonl: string): Progress {
   let done = 0;
   let open = 0;
   let costUsd = 0;
+  let model: string | undefined;
   for (const line of jsonl.split("\n")) {
     const event = parseLine(line);
+    model = initModel(event) ?? model;
     if (event?.type === "assistant") open += 1;
     if (event?.type !== "result") continue;
     done += event.num_turns ?? 0;
     open = 0;
     costUsd = event.total_cost_usd ?? costUsd;
   }
-  return { turns: done + open, costUsd };
+  return { turns: done + open, costUsd, ...(model === undefined ? {} : { model }) };
 }
 
 export function summarizeStream(jsonl: string, allowedTools: string[] = [], userRules = false): ClaudeSummary {
@@ -198,12 +208,14 @@ export function summarizeStream(jsonl: string, allowedTools: string[] = [], user
     durationMs: 0,
     apiMs: 0,
     segments: 0,
-    usage: []
+    usage: [],
+    model: null
   };
   const errors = new Map<string, string>();
   for (const line of jsonl.split("\n")) {
     const event = parseLine(line);
     if (event === null) continue;
+    summary.model = initModel(event) ?? summary.model;
     if (event.type === "result") {
       summary.subtype = event.subtype ?? null;
       summary.isError = event.is_error === true;

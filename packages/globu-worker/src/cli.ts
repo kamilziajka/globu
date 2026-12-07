@@ -361,10 +361,11 @@ export async function workerMain(
   program
     .command("finish <run-id>")
     .description("push a prepared run's commits, open the pull requests and hand back on the issue")
+    .option("--model <id>", "the model the session ran on, recorded in the run and named in the footer")
     .option("--json", "print machine-readable JSON")
-    .action(async (id: string, options: { json?: boolean }) => {
+    .action(async (id: string, options: { model?: string; json?: boolean }) => {
       const deps = buildDeps(io, env, overrides, sessionHomes(env), global());
-      const record = await finishRun(deps, id);
+      const record = await finishRun(deps, id, options.model);
       if (options.json) io.out(JSON.stringify(record, null, 2));
     });
 
@@ -372,10 +373,11 @@ export async function workerMain(
     .command("release <run-id>")
     .description("give a prepared run's issue back with a reason and remove its worktrees")
     .requiredOption("--reason <text>", "why the issue goes back")
+    .option("--model <id>", "the model the session ran on, recorded in the run and named in the footer")
     .option("--json", "print machine-readable JSON")
-    .action(async (id: string, options: { reason: string; json?: boolean }) => {
+    .action(async (id: string, options: { reason: string; model?: string; json?: boolean }) => {
       const deps = buildDeps(io, env, overrides, sessionHomes(env), global());
-      const record = await releaseRun(deps, id, options.reason);
+      const record = await releaseRun(deps, id, options.reason, options.model);
       if (options.json) io.out(JSON.stringify(record, null, 2));
     });
 
