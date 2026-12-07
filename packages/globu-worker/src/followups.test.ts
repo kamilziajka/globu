@@ -355,6 +355,17 @@ describe("following pull requests", () => {
     expect(logged).toContain(`"pullRequest":${JSON.stringify(setup.url)}`);
   });
 
+  it("reads a pull request once and does not wait when it only looks", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const pulls = { [setup.url]: pull(setup.url, { mergeable: "UNKNOWN" }) };
+    const { worker, calls, io } = deps(setup, { pulls, claude: "resolve" });
+    const rows = await followUps(worker, false);
+    expect(rows).toMatchObject([{ state: "mergeability unknown", repairable: false }]);
+    expect(calls.waits).toEqual([]);
+    expect(calls.gh.filter((args) => args[1] === "view")).toHaveLength(1);
+    expect(io.stdout).toBe("");
+  });
+
   it("waits for the mergeability before a repair it was asked for", async () => {
     const setup = world({ base: "export const x = 9;\n" });
     const pulls = { [setup.url]: [pull(setup.url, { mergeable: "UNKNOWN" }), pull(setup.url)] };

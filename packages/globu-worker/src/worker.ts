@@ -66,6 +66,7 @@ import {
   type FollowUpState,
   followUpState,
   type PullRequest,
+  readPullRequest,
   repoOf,
   settledPullRequest,
   UNKNOWN_READS
@@ -1304,7 +1305,8 @@ export async function followUps(deps: WorkerDeps, apply: boolean): Promise<Follo
     const project = projectFor(deps.config, record.key);
     const limit = project === null ? 0 : settingsFor(deps.config, project).repairs;
     const pulls: PullRequest[] = [];
-    for (const url of record.pullRequests) pulls.push(await settledPullRequest(deps, url, token));
+    const read = apply ? settledPullRequest : readPullRequest;
+    for (const url of record.pullRequests) pulls.push(await read(deps, url, token));
     for (const pull of pulls) {
       const state = followUpState(pull, needsHuman);
       if (apply && state === "mergeability unknown") {
