@@ -1,4 +1,5 @@
 import type { RefResult } from "../../globu-core/src/index.js";
+import { markToken } from "./claim.js";
 import { backgroundCap } from "./claude.js";
 import { type JiraBlocker, type JiraIssue, linksOf } from "./jira.js";
 
@@ -87,7 +88,7 @@ export function renderBrief(input: BriefInput): string {
     .filter((link) => !listed.has(link.key))
     .map((link) => `- ${link.relation} ${link.key}${link.summary === "" ? "" : `: ${link.summary}`} (${link.status})`);
   const comments = issue.comments
-    .filter((comment) => !comment.body.startsWith(RELEASED))
+    .filter((comment) => !comment.body.startsWith(RELEASED) && markToken(comment.body) === null)
     .map((comment) => `**${comment.author}, ${comment.created}**\n\n${quoted(comment.body)}`);
   const blockers = input.blockers.map((blocker) => {
     const pulls =

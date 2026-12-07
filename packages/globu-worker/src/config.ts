@@ -304,7 +304,7 @@ export type Profile = z.infer<typeof ClaudePart>;
 export const DEFAULT_MODEL = "Claude Code's default model";
 
 export const DEFAULT_PROFILES: Record<string, Profile> = {
-  fable: { model: "claude-fable-5-1" },
+  fable: { model: "claude-fable-5-2" },
   opus: { model: "claude-opus-5-5" },
   sonnet: { model: "claude-sonnet-5-5" },
   haiku: { model: "claude-haiku-5-5" }
