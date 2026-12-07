@@ -598,6 +598,7 @@ describe("once", () => {
     ]);
     expect(check.env.GH_TOKEN).toBeUndefined();
     expect(check.env.GLOBU_HOME).toBe(world.home);
+    expect(check.env.GLOBU_WORKER_RUN).toBe("1");
     expect(fs.readFileSync(path.join(dir, "backend.diff"), "utf8")).toContain("+++ b/src/new.ts");
     expect(fs.readFileSync(path.join(dir, "issue.md"), "utf8")).toContain(
       "# MR-7: Add the thing\n\n## Issue description"
@@ -813,6 +814,7 @@ describe("once", () => {
     expect(claude.env).toMatchObject({
       GLOBU_HOME: world.home,
       CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+      GLOBU_WORKER_RUN: "1",
       GIT_AUTHOR_NAME: "Acme Agent",
       GIT_COMMITTER_EMAIL: "agent@acme.example"
     });
