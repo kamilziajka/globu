@@ -23,11 +23,15 @@ A linked git worktree, such as the ones Claude Code sessions run in under `.clau
 
 The hook runs on a commit, not on a rebase. When `main` moved while a branch was in work, as it does with several sessions merging into it, rebase the branch and run `npm run verify` by hand before pushing: the commits were verified against the old `main`, and a change that landed in between can break them without a conflict. A rebased branch that was pushed before needs `git push --force-with-lease`. Merging `origin/main` into the branch needs no force push and gives the same squash merge. A merge that commits on its own runs git's `pre-merge-commit` hook, which this repo does not have, so either run `npm run verify` by hand after it or merge with `git merge --no-commit origin/main` and then `git commit`, which runs `pre-commit`.
 
+Two branches that both edited a doc almost always conflict on its `generated:` line, since every edit restamps it. In a merge or rebase by hand, keep exactly one `generated:` line, the one with the later `at`. A `verified:` line is a list that only grows, so keep one line that holds the entries of both sides, each once. Then search the doc for a leftover `<<<<<<<` before committing: a marker in the frontmatter breaks the doc without failing a test. The worker's repair settles a `generated:` conflict on its own and leaves a `verified:` one to Claude, see [stamp conflicts](worker.md#stamp-conflicts).
+
 ## Landing a change
 
 `main` takes changes only through pull requests. A ruleset on the default branch requires a pull request and the `verify` and `verify-windows` checks, and refuses direct pushes, force pushes and deletion. It asks for no approval, since the owner cannot approve their own pull requests, and it does not require resolved review threads. Nobody bypasses it except the Release workflow's deploy key, which pushes the pin (see [The workflow](#the-workflow)). The owner has no bypass either.
 
 A change is one branch and one pull request. Commit on the branch, push it and open the pull request with `gh pr create`. The [Review workflow](#continuous-integration) comments on the pull request within a few minutes, but it is not a required check, so `gh pr merge --auto` would not wait for it. Wait for every check with `gh pr checks <number> --watch`, read Claude's comments and fix what is real in the same pull request, which starts a new review. When the last review leaves nothing to fix, `gh pr merge <number> --squash` merges it, and GitHub deletes the merged branch. A comment does not block the merge.
+
+Almost every change adds an entry at the top of `docs/log.md`, so `.gitattributes` gives that file git's built-in `union` merge driver: a local merge, rebase or cherry-pick keeps the lines of both sides instead of stopping on a conflict, and the worker's repair of a pull request whose branch already has that `.gitattributes` line merges cleanly and pushes without a Claude run. Git reads the driver from the branch's own tree, so a branch cut before the line was added still conflicts. GitHub's own merge check is not known to apply the driver, so a pull request may still show a conflict until a local merge is pushed. Two branches that each open a new day keep both headings, out of order when the days differ, and an edit of an existing entry on both sides keeps both versions; fix those by hand after the merge.
 
 ## Commands
 
@@ -92,7 +96,7 @@ CI runs the suite on `windows-latest` as well, so the code paths that exist only
 - A test of the worker that scripts the setup shell as `sh` sets `platform: "linux"` in its deps. The Windows lookup has tests of its own with `platform: "win32"`, and one test leaves the platform out, so the host's shell is looked up for real.
 - Pass `"junction"` to `fs.symlinkSync` for a directory link. Elsewhere the type is ignored; on Windows the test then removes a real junction.
 - `.gitattributes` keeps every text file at LF in a checkout, so Biome passes on a Windows machine whose git has `core.autocrlf true`, the Git for Windows default.
-- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s (`vitest.config.ts`).
+- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s and the hook timeout 60 s instead of 10 s (`vitest.config.ts`). The `afterAll` of `vitest.setup.ts` removes the whole temp tree of a test file, and for `worker.test.ts`, with its many clones and worktrees, that is the likely cause of a hook that timed out there once, not reproduced since.
 
 Two tests are skipped on Windows, because what they check does not exist there:
 
