@@ -1,6 +1,6 @@
 import type { EventEmitter } from "node:events";
 import path from "node:path";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import type { Io } from "../../globu-cli/src/cli/index.js";
 import { useGitHubToken } from "../../globu-core/src/index.js";
 import { VERSION } from "../../knowledge-base/src/index.js";
@@ -286,7 +286,9 @@ export async function workerMain(
       "take these issues one after another instead of polling, keys separated by commas or the option repeated",
       (value: string, previous: string[] = []) => [...new Set([...previous, ...parseIssues(value)])]
     )
-    .option("--repair <url>", "repair this pull request of the worker instead of polling")
+    .addOption(
+      new Option("--repair <url>", "repair this pull request of the worker instead of polling").conflicts("issue")
+    )
     .option("--json", "print machine-readable JSON")
     .action(async (options: { dryRun?: boolean; issue?: string[]; repair?: string; json?: boolean }) => {
       const deps = ownDeps();

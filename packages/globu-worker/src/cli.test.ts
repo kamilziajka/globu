@@ -500,6 +500,11 @@ describe("globu-worker", () => {
     const empty = captureIo(root);
     expect(await workerMain(["once", "--issue", " ,"], empty, env(), { ...quiet(), jira, run })).toBe(1);
     expect(empty.stderr).toContain('no issue key in " ,"');
+
+    const both = captureIo(root);
+    const repair = ["once", "--issue", "MR-1,MR-2", "--repair", "https://github.com/acme/backend/pull/9"];
+    expect(await workerMain(repair, both, env(), { ...quiet(), jira, run })).toBe(1);
+    expect(both.stderr).toContain("option '--repair <url>' cannot be used with option '--issue <keys>'");
   });
 
   it("checks the configuration and every access, and exits 1 when one fails", async () => {
