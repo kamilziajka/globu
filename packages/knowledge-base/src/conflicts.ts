@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
+
 const OPEN = "<<<<<<< ";
 const CLOSE = ">>>>>>> ";
 const SEPARATOR = "=======";
+const SKIPPED_DIRS = new Set(["node_modules", "dist"]);
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 
 function fenceOf(line: string): string | null {
@@ -48,4 +52,15 @@ export function conflictMarkerLines(text: string, markdown: boolean): number[] {
 
 function hasCloseAfter(lines: string[], from: number, skipped: Set<number>): boolean {
   return lines.some((line, index) => index > from && !skipped.has(index) && line.startsWith(CLOSE));
+}
+
+export function conflictsInFiles(root: string, files: string[]): string[] {
+  return files.flatMap((file) => {
+    if (file.split("/").some((part) => SKIPPED_DIRS.has(part))) return [];
+    const full = path.join(root, file);
+    if (!fs.existsSync(full)) return [];
+    const text = fs.readFileSync(full, "utf8");
+    if (text.includes("\0")) return [];
+    return conflictMarkerLines(text, false).map((line) => `${file}:${line}: git conflict marker`);
+  });
 }

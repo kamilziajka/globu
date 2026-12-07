@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addWorktree, initRepo, tempDir } from "../../testing/index.js";
 import { saveManifest } from "./manifest.js";
 import { globuHome } from "./paths.js";
@@ -145,11 +145,23 @@ describe("renderSessionIndex", () => {
     expect(note.length).toBeLessThan(500);
   });
 
-  it("points at issue-work in a worker home", () => {
+  it("points at issue-work in a worker home without telling Claude not to implement here", () => {
     setup({ jira: "WORK" }, "worker.yaml");
-    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).toContain(
-      "then deliver each one with `globu:issue-work`"
+    const text = renderSessionIndex([shard({})], "work", "/elsewhere");
+    expect(text).toContain(
+      "then deliver each one with `globu:issue-work`, which claims it through the worker and implements it in this session."
     );
+    expect(text).not.toContain("rather than implementing");
+  });
+
+  it("leaves the note out of a worker run and keeps it for a person's session in the same home", () => {
+    setup({ jira: "WORK" }, "worker.yaml");
+    vi.stubEnv("GLOBU_WORKER_RUN", "1");
+    const run = renderSessionIndex([shard({})], "work", "/elsewhere");
+    expect(run).toBe(renderIndex([shard({})], "work", "/elsewhere"));
+    expect(run).not.toContain("## Delivery");
+    vi.unstubAllEnvs();
+    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).toContain("## Delivery");
   });
 
   it("leaves the note out without a target, a Jira key, a project or shards, or when turned off", () => {
