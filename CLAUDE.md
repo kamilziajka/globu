@@ -57,4 +57,4 @@ Be very restrictive about comments. The default is none, and nothing enforces th
 - Changed a command, flag or hook? Update [docs/globu-cli.md](docs/globu-cli.md) or [docs/knowledge-base.md](docs/knowledge-base.md), and the matching skill under `plugins/globu/skills`.
 - Changed how the pieces fit together? Update [docs/architecture.md](docs/architecture.md).
 - Took or reversed a design decision, or found a new open question? Record it in the decisions shard the session index names, not here.
-- Record every docs change with `node packages/globu-cli/dist/globu.mjs base log docs <YYYY-MM-DD> "<entry>"`.
+- Record every docs change with `node packages/globu-cli/dist/globu.mjs base log docs <YYYY-MM-DD> "<entry>"`. In a Globu worker run, use `globu base log docs <YYYY-MM-DD> "<entry>"`, which writes the same entry.
