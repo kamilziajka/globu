@@ -172,7 +172,7 @@ function world(
     git(remote, "commit", "-qam", "move the base");
   }
   register({ locator: `file://${remote}`, cwd: root, dest: path.join(home, "work/backend") });
-  const url = `file://${remote}/pull/7`;
+  const url = `file://${remote.replaceAll("\\", "/")}/pull/7`;
   const original = newRun("MR-7", new Date("2026-11-13T10:00:00.000Z"), { jira: "Bot", github: "octocat" });
   original.state = "handed-back";
   original.branch = BRANCH;

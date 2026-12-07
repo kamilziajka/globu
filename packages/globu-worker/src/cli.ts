@@ -285,8 +285,14 @@ export async function workerMain(
     .option("--review <url>", "fix the open review findings on this pull request of the worker instead of polling")
     .option("--json", "print machine-readable JSON")
     .action(async (options: { dryRun?: boolean; issue?: string; repair?: string; review?: string; json?: boolean }) => {
-      const deps = ownDeps();
       const { dryRun, issue, repair, review } = options;
+      if (repair !== undefined && review !== undefined) {
+        throw new Error("--repair and --review cannot be used together");
+      }
+      if (dryRun && (repair ?? review) !== undefined) {
+        throw new Error("--dry-run cannot be used with --repair or --review, which always act");
+      }
+      const deps = ownDeps();
       const cycle = () => once(deps, { dryRun, issue, repair, review });
       const result = options.dryRun ? await cycle() : await owning(deps, "once", awake, cycle);
       if (options.dryRun && options.issue === undefined && result.plan.length > 0) {

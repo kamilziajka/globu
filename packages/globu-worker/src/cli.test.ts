@@ -258,6 +258,16 @@ describe("globu-worker", () => {
     const reviewArgs = ["once", "--review", "https://github.com/acme/backend/pull/9"];
     expect(await workerMain(reviewArgs, review, env(), { ...quiet(), jira: idleJira() })).toBe(1);
     expect(review.stderr).toContain("set GH_TOKEN to act on reviews");
+    const url = "https://github.com/acme/backend/pull/9";
+    const both = captureIo(root);
+    const bothArgs = ["once", "--repair", url, "--review", url];
+    expect(await workerMain(bothArgs, both, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+    expect(both.stderr).toContain("--repair and --review cannot be used together");
+    for (const flag of ["--repair", "--review"]) {
+      const dry = captureIo(root);
+      expect(await workerMain(["once", "--dry-run", flag, url], dry, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+      expect(dry.stderr).toContain("--dry-run cannot be used with --repair or --review, which always act");
+    }
   });
 
   it("serves a session with poll, claim, finish and release", async () => {
