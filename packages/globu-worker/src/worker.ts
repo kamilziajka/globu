@@ -1362,7 +1362,7 @@ function settleStampConflicts(tree: string, settings: Settings): string[] {
   if (settled.length === 0) return conflicted;
   git(["add", "--", ...settled], tree);
   const left = conflictedFiles(tree);
-  if (left.length === 0) git([...authorArgs(settings.git), "commit", "--quiet", "--no-edit"], tree);
+  if (left.length === 0) git([...authorArgs(settings.git), "commit", "--quiet", "--no-edit", "--no-verify"], tree);
   return left;
 }
 
