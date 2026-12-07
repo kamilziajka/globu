@@ -23,7 +23,7 @@ import { isTerminal, loadRuns } from "./runs.js";
 import { NO_SHELL, setupShell } from "./shell.js";
 import { authorEnv, checkShards, type WorkerDeps } from "./worker.js";
 
-export type Check = { name: string; ok: boolean; detail: string; short?: string };
+export type Check = { name: string; ok: boolean; detail: string; short?: string; warn?: boolean };
 type Found = { detail: string; short: string };
 
 const CLAUDE_CHECK_TIMEOUT = 120_000;
@@ -42,15 +42,47 @@ export async function attempt(name: string, probe: () => Promise<string | Found>
 }
 
 export function checksLine(checks: Check[]): string {
-  return checks.map((check) => `${check.ok ? "✔" : "✖"} ${check.name} ${check.short ?? ""}`.trimEnd()).join("   ");
+  const mark = (check: Check) => (!check.ok ? "✖" : check.warn ? "!" : "✔");
+  return checks.map((check) => `${mark(check)} ${check.name} ${check.short ?? ""}`.trimEnd()).join("   ");
 }
 
 export function formatCheck(check: Check): string {
-  return `${check.ok ? "ok  " : "FAIL"}  ${check.name}: ${check.detail}`;
+  const word = !check.ok ? "FAIL" : check.warn ? "warn" : "ok  ";
+  return `${word}  ${check.name}: ${check.detail}`;
 }
 
-async function jiraProbe(deps: WorkerDeps): Promise<Found> {
+const CLOCK_WARN_MS = 60_000;
+const CLOCK_FAIL_MS = 600_000;
+const CLOCK_DISTURBS =
+  "which shifts the reset time of the subscription limit, the age of claim marks and the age of a branch against the run's start";
+
+function skewText(skewMs: number): string {
+  const seconds = Math.round(Math.abs(skewMs) / 1000);
+  const amount = seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
+  return `${amount} ${skewMs < 0 ? "behind" : "ahead of"} Jira's`;
+}
+
+export function clockCheck(skewMs: number): Check {
+  const off = Math.abs(skewMs);
+  const detail = `the machine's clock is ${skewText(skewMs)}`;
+  if (off <= CLOCK_WARN_MS) {
+    const check = { name: "clock", ok: true, detail, short: "in sync" };
+    log().debug("check", check);
+    return check;
+  }
+  const short = skewText(skewMs).replace(/ Jira's$/, "");
+  const check =
+    off > CLOCK_FAIL_MS
+      ? { name: "clock", ok: false, detail: `${detail}, ${CLOCK_DISTURBS}, set the clock or its time source` }
+      : { name: "clock", ok: true, warn: true, detail: `${detail}, ${CLOCK_DISTURBS}`, short };
+  log().warn("check", check);
+  return check;
+}
+
+async function jiraProbe(deps: WorkerDeps, onSkew: (skewMs: number) => void): Promise<Found> {
   const me = await deps.jira.myself();
+  const served = me.date === undefined ? Number.NaN : Date.parse(me.date);
+  if (!Number.isNaN(served)) onSkew(deps.now().getTime() - served);
   const { config } = deps;
   const found = await deps.jira.search(searchJql(config), 1);
   const search = config.jira.jql === undefined ? "the generated search" : "the JQL";
@@ -387,21 +419,29 @@ export function checkNames(config: WorkerConfig): string[] {
 }
 
 export async function checkAccess(deps: WorkerDeps, onCheck: (check: Check) => void = () => {}): Promise<Check[]> {
+  let skew: number | null = null;
   const probes: Record<string, () => Promise<Found> | Found> = {
     shards: () => shardsProbe(deps),
     setup: () => setupProbe(deps),
     git: () => gitProbe(deps),
-    jira: () => jiraProbe(deps),
+    jira: () =>
+      jiraProbe(deps, (ms) => {
+        skew = ms;
+      }),
     "follow-ups": () => followUpsProbe(deps),
     github: () => githubProbe(deps),
     profiles: () => profilesProbe(deps.config),
     claude: () => claudeProbe(deps)
   };
-  return await Promise.all(
+  const results = await Promise.all(
     checkNames(deps.config).map(async (name) => {
       const check = await attempt(name, probes[name]);
       onCheck(check);
-      return check;
+      if (name !== "jira" || skew === null) return [check];
+      const clock = clockCheck(skew);
+      onCheck(clock);
+      return [check, clock];
     })
   );
+  return results.flat();
 }

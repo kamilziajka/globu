@@ -34,9 +34,13 @@ describe("tui", () => {
     expect(plain(frames[1])).toContain(`${SPINNER[1]} jira: checking`);
     progress.update({ name: "jira", ok: true, detail: "as Bot" });
     expect(plain(frames[2])).toContain("✔ jira: as Bot");
+    progress.update({ name: "clock", ok: true, warn: true, detail: "5 minutes behind" });
+    expect(frames[3].startsWith("\u001b[2A")).toBe(true);
+    expect(plain(frames[3]).endsWith("! clock: 5 minutes behind\n")).toBe(true);
     progress.done();
+    expect(frames[4].startsWith("\u001b[3A")).toBe(true);
     expect(stopped).toBe(true);
-    expect(frames).toHaveLength(4);
+    expect(frames).toHaveLength(5);
     const narrow: string[] = [];
     checkProgress({ write: (text) => narrow.push(text), columns: 12 }, ["claude"], () => () => {});
     expect(plain(narrow[0])).toBe(`${SPINNER[0]} claude: c…\n`);
