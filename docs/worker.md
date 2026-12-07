@@ -718,11 +718,11 @@ The exit code names the event that ended it: 0 for `handed-back` and any other t
 ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 ```
 
-After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
+After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine over SSH, or on the same machine with `GLOBU_HOME` set to the worker's home.
 
 ### Status
 
-`globu-worker status` answers the first question of a session that hands work to the worker: does a worker cycle on this home, and what keeps it from claiming. It touches nothing, so it runs over SSH as `<remote> status` like `events`:
+`globu-worker status` answers the first question of a session that hands work to the worker: does a worker cycle on this home, and what keeps it from claiming. It touches nothing, so it runs over SSH as `<remote> status` like `events`, or on the same machine with `GLOBU_HOME` set to the worker's home:
 
 ```
 worker	running globu-worker run, pid 4242 on desk since 2026-12-07T08:00:00.000Z
