@@ -378,6 +378,7 @@ function deps(world: World, jira: JiraClient, run: Runner, githubToken: string |
     run,
     io,
     now: () => NOW,
+    wait: async () => {},
     platform: "linux",
     env: { PATH: process.env.PATH, HOME: process.env.HOME, JIRA_API_TOKEN: "jira-secret", GH_TOKEN: "gh-token" }
   };

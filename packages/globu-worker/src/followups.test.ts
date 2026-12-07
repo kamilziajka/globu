@@ -36,7 +36,7 @@ const BRANCH = "agent/MR-7-change-x";
 
 type Claude = "resolve" | "add-only" | "nothing" | "fix" | "timeout" | "missing";
 type Script = {
-  pulls: Record<string, object | null>;
+  pulls: Record<string, object | object[] | null>;
   claude?: Claude;
   viewEnded?: boolean;
   commentEnded?: boolean;
@@ -46,6 +46,7 @@ type Calls = {
   gh: string[][];
   claude: { cwd: string; env: NodeJS.ProcessEnv; prompt: string; args: string[] }[];
   notices: string[][];
+  waits: number[];
 };
 
 function runner(script: Script, calls: Calls): Runner {
@@ -59,7 +60,8 @@ function runner(script: Script, calls: Calls): Runner {
       calls.gh.push(args);
       if (args[1] === "view") {
         if (script.viewEnded) return { code: 3221225794, stdout: "", stderr: "", timedOut: false };
-        const raw = script.pulls[args[2]];
+        const answers = script.pulls[args[2]];
+        const raw = Array.isArray(answers) ? (answers.length > 1 ? answers.shift() : answers[0]) : answers;
         if (raw === null) return { code: 1, stdout: "", stderr: "not found", timedOut: false };
         return { code: 0, stdout: JSON.stringify(raw), stderr: "", timedOut: false };
       }
@@ -184,7 +186,7 @@ function pull(url: string, patch: object = {}): object {
 }
 
 function deps(setup: ReturnType<typeof world>, script: Script, token: string | null = "gh-token") {
-  const calls: Calls = { gh: [], claude: [], notices: [] };
+  const calls: Calls = { gh: [], claude: [], notices: [], waits: [] };
   const fake = jira();
   const rows: FollowUpRow[][] = [];
   const io = captureIo(setup.root);
@@ -197,6 +199,7 @@ function deps(setup: ReturnType<typeof world>, script: Script, token: string | n
     run: runner(script, calls),
     io,
     now: () => NOW,
+    wait: async (ms) => void calls.waits.push(ms),
     platform: "linux",
     env: { PATH: process.env.PATH, HOME: process.env.HOME, JIRA_API_TOKEN: "t" },
     onFollowUps: (next) => rows.push(next)
@@ -308,6 +311,54 @@ describe("following pull requests", () => {
     expect(record.state).toBe("handed-back");
     expect(calls.claude).toEqual([]);
     expect(git(setup.remote, "show", `${BRANCH}:src/x.ts`)).toContain("export const y = 1;");
+  });
+
+  it("reads a pull request again while GitHub has not computed its mergeability, and repairs the conflict it finds", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const unknown = pull(setup.url, { mergeable: "UNKNOWN" });
+    const script: Script = { pulls: { [setup.url]: [unknown, unknown, pull(setup.url)] }, claude: "resolve" };
+    const { worker, calls, rows } = deps(setup, script);
+    const { runs } = await once(worker);
+    expect(calls.waits).toEqual([5000, 5000]);
+    expect(rows[0]).toMatchObject([{ state: "conflict", repairable: true }]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].state).toBe("handed-back");
+    expect(git(setup.remote, "show", `${BRANCH}:src/x.ts`)).toBe("export const x = 3;");
+  });
+
+  it("names a pull request whose mergeability stays unknown and does not repair it", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const { worker, calls, rows, io } = deps(setup, {
+      pulls: { [setup.url]: pull(setup.url, { mergeable: "UNKNOWN" }) },
+      claude: "resolve"
+    });
+    const logs = path.join(setup.home, "logs");
+    setLogger(fileLogger({ dir: logs, level: "warn", secrets: [], now: () => NOW }));
+    try {
+      expect((await once(worker)).runs).toEqual([]);
+    } finally {
+      setLogger(silentLogger);
+    }
+    expect(calls.waits).toEqual([5000, 5000, 5000]);
+    expect(calls.gh.filter((args) => args[1] === "view")).toHaveLength(4);
+    expect(rows[0]).toMatchObject([{ state: "mergeability unknown", repairable: false }]);
+    expect(io.stdout).toContain(`MR-7\t${setup.url} mergeability unknown after 4 reads, no repair this cycle\n`);
+    expect(calls.claude).toEqual([]);
+    const logged = fs
+      .readdirSync(logs)
+      .map((file) => fs.readFileSync(path.join(logs, file), "utf8"))
+      .join("");
+    expect(logged).toContain('"msg":"mergeability unknown"');
+    expect(logged).toContain(`"pullRequest":${JSON.stringify(setup.url)}`);
+  });
+
+  it("waits for the mergeability before a repair it was asked for", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const pulls = { [setup.url]: [pull(setup.url, { mergeable: "UNKNOWN" }), pull(setup.url)] };
+    const { worker, calls } = deps(setup, { pulls, claude: "resolve" });
+    const record = (await once(worker, { repair: setup.url })).runs[0];
+    expect(record.state).toBe("handed-back");
+    expect(calls.waits).toEqual([5000]);
   });
 
   it("runs the setup commands and Claude for failing checks", async () => {

@@ -37,7 +37,7 @@ import { fileIssues } from "./plan.js";
 import { smokeNames, smokeTest } from "./smoke.js";
 import { narrating, parseMode, type ReadKey, start } from "./start.js";
 import { HOME_LOCK, statusExit, statusLines, workerStatus } from "./status.js";
-import { delegate, retry, why } from "./triage.js";
+import { delegate, pause, retry, why } from "./triage.js";
 import { checkLine, checkProgress, type Every, type Screen, widthOf } from "./tui.js";
 import { watchSet } from "./watch-set.js";
 import {
@@ -126,6 +126,7 @@ function buildDeps(io: Io, given: NodeJS.ProcessEnv, overrides: Overrides, homes
     run: loggedRunner(overrides.run ?? spawnRunner, logger),
     io,
     now,
+    wait: overrides.wait ?? pause,
     env,
     session: homes.session
   };

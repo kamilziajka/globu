@@ -44,7 +44,13 @@ const REPAIR_OUTCOMES: Partial<Record<RunState, string>> = { "handed-back": "rep
 const BUSY = new Set(["preparing", "running", "pushing"]);
 const ALARM = new Set(["conflict", "checks failing", "needs human"]);
 const CLOSED = new Set(["merged", "closed"]);
-export const OPEN_PULL_STATES = new Set(["in review", "conflict", "checks failing", "needs human"]);
+export const OPEN_PULL_STATES = new Set([
+  "in review",
+  "conflict",
+  "checks failing",
+  "needs human",
+  "mergeability unknown"
+]);
 const SETUP_MARKS: Record<string, string> = { started: "…", ok: "✔", failed: "✖", "timed out": "✖ timed out" };
 const SUMMARY_WIDTH = 48;
 const MESSAGES = 2;

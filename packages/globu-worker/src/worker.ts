@@ -61,7 +61,14 @@ import {
   parseCheck
 } from "./outcome-check.js";
 import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } from "./projects.js";
-import { type FollowUpState, followUpState, type PullRequest, readPullRequest, repoOf } from "./pulls.js";
+import {
+  type FollowUpState,
+  followUpState,
+  type PullRequest,
+  repoOf,
+  settledPullRequest,
+  UNKNOWN_READS
+} from "./pulls.js";
 import { extractRefs } from "./refs.js";
 import {
   type DeniedCall,
@@ -98,6 +105,7 @@ export type WorkerDeps = {
   run: Runner;
   io: Io;
   now: () => Date;
+  wait: (ms: number) => Promise<void>;
   env: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   session?: boolean;
@@ -165,7 +173,13 @@ export type ClaimResult = {
 };
 
 export const SEARCH_LIMIT = 50;
-export const OPEN_FOLLOW_UPS = new Set<FollowUpState>(["in review", "conflict", "checks failing", "needs human"]);
+export const OPEN_FOLLOW_UPS = new Set<FollowUpState>([
+  "in review",
+  "conflict",
+  "checks failing",
+  "needs human",
+  "mergeability unknown"
+]);
 const ORIGIN = "origin/";
 
 function persist(deps: WorkerDeps, dir: string, record: RunRecord): void {
@@ -1280,9 +1294,13 @@ export async function followUps(deps: WorkerDeps, apply: boolean): Promise<Follo
     const project = projectFor(deps.config, record.key);
     const limit = project === null ? 0 : settingsFor(deps.config, project).repairs;
     const pulls: PullRequest[] = [];
-    for (const url of record.pullRequests) pulls.push(await readPullRequest(deps, url, token));
+    for (const url of record.pullRequests) pulls.push(await settledPullRequest(deps, url, token));
     for (const pull of pulls) {
       const state = followUpState(pull, needsHuman);
+      if (apply && state === "mergeability unknown") {
+        log().warn("mergeability unknown", { run: record.id, key: record.key, pullRequest: pull.url });
+        deps.io.out(`${record.key}\t${pull.url} ${state} after ${UNKNOWN_READS} reads, no repair this cycle`);
+      }
       const repairable = (state === "conflict" || state === "checks failing") && repairs < limit;
       const summary = pull.title.replace(`${record.key}: `, "");
       rows.push({ run: record.id, key: record.key, url: pull.url, number: pull.number, summary, state, repairable });
@@ -1496,7 +1514,7 @@ export async function repairPullRequest(
   const worktrees: Worktree[] = [];
   let problem: string | null;
   try {
-    const pull = await readPullRequest(deps, url, token);
+    const pull = await settledPullRequest(deps, url, token);
     record.branch = pull.head;
     problem = await attemptRepair(deps, record, dir, shard, pull, original.dir, worktrees, token, settings);
   } catch (err) {

@@ -57,6 +57,8 @@ describe("followUpState", () => {
     expect(followUpState({ ...pull, mergeable: "CONFLICTING" }, true)).toBe("needs human");
     expect(followUpState({ ...pull, mergeable: "CONFLICTING", checks: "failing" }, false)).toBe("conflict");
     expect(followUpState({ ...pull, checks: "failing" }, false)).toBe("checks failing");
+    expect(followUpState({ ...pull, mergeable: "UNKNOWN", checks: "failing" }, false)).toBe("checks failing");
+    expect(followUpState({ ...pull, mergeable: "UNKNOWN" }, false)).toBe("mergeability unknown");
     expect(followUpState(pull, false)).toBe("in review");
   });
 

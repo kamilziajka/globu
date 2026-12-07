@@ -145,6 +145,7 @@ function deps(root: string, config: WorkerConfig, jira: JiraClient, pulls: Recor
     run: runner(pulls),
     io,
     now: () => NOW,
+    wait: async () => {},
     env: { PATH: process.env.PATH }
   };
   return { worker, io };
