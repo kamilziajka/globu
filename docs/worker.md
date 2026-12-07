@@ -1,7 +1,8 @@
 ---
 type: "Reference"
 title: "globu-worker"
-description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups and a run"
+description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups, filing a plan and a run"
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
 ---
 
 # globu-worker
@@ -295,6 +296,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `retry <key> [--json]` | Removes `jira.blockedLabel` from the issue when it carries it, then does what `once --issue <key>` does. The way to try a released issue again once its problem is fixed |
 | `why <key> [--session] [--json]` | Says why the next cycle would or would not claim the issue, touching nothing: whether it matches the [search](#the-search) (searched as `key = <key> AND (<search>)` without the `ORDER BY`) and, for the generated search, which part keeps it out: the status, a label, the assignee or the project's `filter`. Then whether it carries `blockedLabel`, its repository marker and the shard the run would land in, its assignee, the blockers it [waits](#issues-that-wait) on, which limit holds it (`limits.dayUsd`, `limits.subscription`, a held [exclusive resource](#exclusive-resources) of its project, `limits.openPullRequests`, or `limits.concurrent` and `limits.perShard` with the repairs and the issues ahead of it in the search's order, left out for an issue that waits on a blocker, since its place in the queue is not what holds it) and whether its references resolve. A `gaps` line names each [gap](#keeping-the-machine-awake) the worker logged in the last 24 hours, the time a waiting issue most likely lost, or says `none in the last 24 hours`. A `run` line follows when the issue's latest run was stretched: a gap that falls between its start and its end, such as a sleep during the run, or more than five minutes of its wall time outside Claude's segments. When the issue's last run had [denied tool calls](#denied-tool-calls), a `denied` line says how many, `2 in run <id>`, and a `denied` line per call follows with its reason. The last line is the verdict, and when the next cycle leaves the issue it names the first reason: `the next cycle leaves it: it waits on MR-5 (In Review)`. `--session` reads the session's home instead of the worker's. `--json` prints the same as one object |
 | `delegate <key> [--repo <shard>] [--session] [--json]` | Marks the issue for the worker without the Jira UI: adds `jira.eligibleLabel` and the repository marker for a shard of the issue's project, a `labelPrefix` label that replaces any other marker label, or the custom field, set as text or as an option by its type. `--repo` can be left out when the project has one shard a run can land in, and no marker is set then. Then says whether the issue now matches the search, since a status in it still takes a transition. Jira's search can take about 20 s to see a label change, so it searches again every 5 s for up to 30 s before it says the issue does not match. `--session` reads the session's home |
+| `file <plan> [--session] [--json]` | Files the issues of a plan in Jira, in order, with their repository markers and blocking links, see [filing a plan](#filing-a-plan). Never makes an issue eligible: that stays `delegate`. `--session` reads the session's home |
 | `run` | Shard bootstrap and `check`, then `once` on the configured interval until `SIGINT` or `SIGTERM`. A failed check stops it before the first cycle. A signal during a cycle lets the cycle finish |
 | `poll [--json]` | The dry run of `once`, for a session: what could be claimed now and why, touching nothing |
 | `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record and the paths of the brief, the tree, the handback and the companions |
@@ -619,6 +621,36 @@ Filing never fails the run. An issue Jira refuses to create, a marker field it r
 In every description and comment the worker posts, an issue key of the issue's own project that stands as a word of its own is written as a link with the key as its text, `[MR-7|https://acme.atlassian.net/browse/MR-7]`. Jira turns a bare key into a smart-link card, which shows the issue's title and status in Jira but comes out empty in plain-text readers of the issue, so "Follow-up of MR-7" read as "Follow-up of ," there. A key inside backticks, a Markdown link, a branch name or a run id is left as it is.
 
 Filing happens once per issue, even when the hand back fails after it. Each follow-up goes into `followups.json` in the worker's home, under the original issue's key, as soon as Jira creates it, and is marked linked as soon as the link is made. The worker drops the issue's entry once the handback comment that lists them is posted or [kept](#comments-that-cannot-be-posted) in `run.json`. A crash before the hand back is recorded releases the run and leaves the entry, so a later run of the same issue that hands back reuses every recorded follow-up whose summary matches a bullet of its own handback, links the ones whose link failed and creates only the rest; reused ones are logged as `follow-up reused`. A recorded follow-up that the new handback no longer has is not lost either: it is listed in the comment as `- MR-12: Rename the flag (filed by an earlier attempt, not in this handback)` and logged as `follow-up kept`. The entry lives in the home rather than in `run.json` because `limits.keepRuns` may prune the failed run before the issue is tried again, the same reason `merged.json` lives there. A session's `finish` uses the home of that session, so it does not see what the worker's home recorded.
+
+## Filing a plan
+
+`file <plan>` creates a set of issues that the worker then delivers in order. The `issue-plan` skill in [plugin skills](./skills.md#issue-plan) drafts them with the user and runs it on a yes. It uses the same Jira client as the follow-ups, so a session needs no Jira tool of its own, and the issues get the markers and links the worker reads. The plan is a JSON file:
+
+```json
+{
+  "project": "MR",
+  "issueType": "Task",
+  "linkType": "Blocks",
+  "issues": [
+    { "summary": "Add the endpoint", "description": "...", "repo": "backend" },
+    { "summary": "Call the endpoint", "description": "...", "repo": "frontend", "labels": ["ux"], "blockedBy": [1] }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `project` | The Jira key of a project of the manifest |
+| `issueType` | The issue type, by name or by id. Defaults to the project's `followUps.issueType`; without either the plan is refused |
+| `linkType` | The link type for the blocking links. It must be one of `jira.blockingLinks`, so the worker waits on it, and defaults to the first |
+| `issues[].summary`, `description` | The issue's summary, at most 255 characters, and its description in plain text, posted as it is |
+| `issues[].repo` | The shard of the repository marker. Required in a project with more than one shard a run can land in |
+| `issues[].labels` | More labels of the project's own |
+| `issues[].blockedBy` | The 1-based positions of the issues this one waits on. Each must come before it, so the list is in delivery order and has no cycle |
+
+Before it creates anything, the command checks the project, the issue type, the order, the link type and every repository marker the way a run checks its target, and refuses the whole plan with the first problem. Then it creates the issues in order: a marker label comes with the labels, a marker field is set right after the issue is created, and a field Jira refuses is listed as `repository marker not set: ...` on that issue. It links each issue to the issues that block it, with the blocker as the link's inward issue, and reads every blocked issue back to see that Jira shows each blocker the way the worker's [wait](#issues-that-wait) reads it; a link Jira refused or does not show is listed on that issue. It prints `<key>\tfiled: <summary>` per issue, `<key>\tblocked by <keys>` per checked chain link and one line per problem, and `--json` adds the issues with their keys, shards, blockers and problems.
+
+It writes each new key and each link into the plan file as soon as Jira confirms it. An issue Jira refuses to create stops the command with the reason; running it again on the same file reuses the keys and links already written and files only the rest. Nothing is added to the descriptions, no eligibility label is set and nobody is assigned: `delegate` marks the issues for the worker, in order, once the user wants them delivered.
 
 ## Issues that wait
 

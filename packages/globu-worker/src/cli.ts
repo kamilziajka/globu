@@ -25,6 +25,7 @@ import { jiraClient } from "./jira.js";
 import { LAUNCHER_COMMAND, launcherMain } from "./launcher.js";
 import { exclusiveHold, type Hold, withLockPid } from "./lock.js";
 import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } from "./logger.js";
+import { fileIssues } from "./plan.js";
 import { smokeNames, smokeTest } from "./smoke.js";
 import { narrating, parseMode, type ReadKey, start } from "./start.js";
 import { delegate, retry, why } from "./triage.js";
@@ -55,7 +56,7 @@ once, run and retry start Claude headless in a home of the worker's own: GLOBU_H
 CLAUDE_CONFIG_DIR to <GLOBU_HOME>/claude, and neither may be ~/.globu or ~/.claude. worker.yaml lives in GLOBU_HOME
 and holds what is true on this machine; the projects it serves are defined in manifest.yaml next to it.
 claude.configDir: user in worker.yaml runs Claude in the user's own ~/.claude instead, see the worker docs.
-why and delegate read that home too, or the session's with --session.
+why, delegate and file read that home too, or the session's with --session.
 poll, claim, finish and release serve a Claude Code session that does the implementing itself: they use the
 session's own home, ~/.globu unless GLOBU_HOME says otherwise, and its worker.yaml and runs directory.
 Secrets come from JIRA_EMAIL, JIRA_API_TOKEN and GH_TOKEN, in the environment or in <GLOBU_HOME>/secrets.env, where
@@ -309,6 +310,17 @@ export async function workerMain(
     .action(async (key: string, options: { repo?: string; session?: boolean; json?: boolean }) => {
       const deps = buildDeps(io, env, overrides, homesOf(options.session), global());
       const result = await delegate(deps, key, options.repo);
+      if (options.json) io.out(JSON.stringify(result, null, 2));
+    });
+
+  program
+    .command("file <plan>")
+    .description("file the issues of a plan in Jira with their repository markers and blocking links")
+    .option("--session", "use the session's home instead of the worker's")
+    .option("--json", "print machine-readable JSON")
+    .action(async (plan: string, options: { session?: boolean; json?: boolean }) => {
+      const deps = buildDeps(io, env, overrides, homesOf(options.session), global());
+      const result = await fileIssues(deps, path.resolve(plan));
       if (options.json) io.out(JSON.stringify(result, null, 2));
     });
 

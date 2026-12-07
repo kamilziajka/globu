@@ -340,6 +340,32 @@ describe("globu-worker", () => {
     expect(sessionDelegate.stderr).toContain(`no worker configuration at ${path.join(sessionHome, "worker.yaml")}`);
   });
 
+  it("files the issues of a plan, in the worker's home or the session's", async () => {
+    const root = prepare();
+    const plan = {
+      project: "MR",
+      issueType: "Task",
+      issues: [{ summary: "Add it", description: "Add it.", repo: "backend" }]
+    };
+    const first = write(root, "first.json", JSON.stringify(plan));
+    const filed = captureIo(root);
+    expect(await workerMain(["file", first], filed, env(), { ...quiet(), jira: idleJira() })).toBe(0);
+    expect(filed.stdout).toBe("MR-100\tfiled: Add it\n");
+    const second = write(root, "second.json", JSON.stringify(plan));
+    const filedJson = captureIo(root);
+    expect(await workerMain(["file", second, "--json"], filedJson, env(), { ...quiet(), jira: idleJira() })).toBe(0);
+    expect(JSON.parse(filedJson.stdout.slice(filedJson.stdout.indexOf("{"))).issues[0]).toMatchObject({
+      key: "MR-100",
+      shard: "backend"
+    });
+    const elsewhere = { ...env(), GLOBU_HOME: tempDir() };
+    const session = captureIo(root);
+    expect(await workerMain(["file", first, "--session"], session, elsewhere, { ...quiet(), jira: idleJira() })).toBe(
+      1
+    );
+    expect(session.stderr).toContain("no worker configuration at");
+  });
+
   it("logs at the level of the flag, the environment or info, and refuses an unknown one", async () => {
     const root = prepare();
     const home = process.env.GLOBU_HOME as string;

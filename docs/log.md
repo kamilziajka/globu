@@ -1,5 +1,9 @@
 # Knowledge base update log
 
+## 2026-12-07
+* [Plugin skills](./skills.md#issue-plan): a tenth skill, `issue-plan`, turns a plan agreed in the session into Jira issues in the project's own format with resolved references and the target shard, shows them as a table, files them only on a yes, runs the `issue-check` analysis on each and offers to delegate and watch them. The READMEs, [overview](./overview.md) and [architecture](./architecture.md) list ten skills.
+* [globu-worker](./worker.md#filing-a-plan): `file <plan>` creates the issues of a JSON plan in order with their repository markers, links each to its blockers with the first of `jira.blockingLinks`, reads every chain back and writes the keys into the plan so a second run files only the rest. Filing goes through this command rather than the Atlassian MCP server, so the skill needs no Jira tool and reuses the worker's Jira client.
+
 ## 2026-12-04
 * [globu-worker](./worker.md#events): the question of a release is also read under a heading Open questions.
 * [globu-worker](./worker.md#commands): the question of a release stays next to the two newest messages, and once prints no child lines.
