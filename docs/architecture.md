@@ -2,6 +2,7 @@
 type: "Architecture"
 title: "Globu architecture"
 description: "The plugin and CLI in this repo, their two halves and how Globu's registry, probe, drivers and Claude Code integration fit together."
+generated: { by: "globu/1.4.0", at: 2026-12-07T14:22:13Z }
 ---
 
 # Globu architecture
@@ -152,7 +153,7 @@ All of it comes from the `globu` plugin, which should be enabled at user scope.
 - **PreToolUse guard** runs `globu hook guard` before `Edit`, `Write`, `NotebookEdit` and `Bash`. It finds the shard by the repo the target belongs to, so a file in any worktree maps to its shard. For a `read` shard it blocks the edit with exit code 2. For an `ask` shard it returns the PreToolUse permission decision `ask`, which makes Claude Code prompt the user, unless the session's home is that shard's repo. Home is the repo of `CLAUDE_PROJECT_DIR`, the directory the session started in. The hook's `cwd` is only the fallback because it follows `cd`, and a session must not become exempt by changing into a sibling repo. Shell commands are read as described below.
 - **`globu claude sync`** writes the active shards' paths into `permissions.additionalDirectories` in the user's Claude settings so reads need no prompt. It records which entries it added and only ever changes those. It is an explicit command and nothing calls it implicitly. The register skill offers it after a shard is registered and runs it only when the user agrees.
 - **PostToolUse edit hook** runs `globu hook validate-edit` after `Edit` and `Write` and validates the base an edited Markdown file belongs to. Errors block, warnings about the edited doc's optional fields are passed to Claude as context. See [knowledge bases](./knowledge-base.md).
-- **Skills**: `setup-knowledge-base`, `register-knowledge-base`, `update-knowledge`, `issue-check`, `issue-fix`, `issue-deliver`, `issue-work`, `issue-watch` and `issue-supervise`, each described in [plugin skills](./skills.md). `issue-deliver` implements an issue from a brief and writes a handback; the worker runs it unattended and a person can run it by hand. `issue-work` and `issue-watch` drive the worker's session commands so a session does the implementing with a person watching. `issue-supervise` delegates through Jira to a worker on another machine and follows its events over SSH.
+- **Skills**: `setup-knowledge-base`, `register-knowledge-base`, `update-knowledge`, `issue-check`, `issue-fix`, `issue-deliver`, `issue-work`, `issue-watch` and `issue-supervise`, each described in [plugin skills](./skills.md). `issue-deliver` implements an issue from a brief and writes a handback; the worker runs it unattended and a person can run it by hand. `issue-work` and `issue-watch` drive the worker's session commands so a session does the implementing with a person watching. `issue-supervise` delegates through Jira to a worker and follows its events, over SSH for a worker on another machine or with the worker's `GLOBU_HOME` for one on the same machine.
 
 The repo a session runs in needs nothing. The hooks read `~/.globu` only.
 

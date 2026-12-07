@@ -10,7 +10,7 @@ Claude Code plugin that keeps [OKF](https://github.com/GoogleCloudPlatform/open-
 - `/globu:issue-deliver` implements an issue from a brief that names the issue, the worktree and the referenced files, and writes a handback, stamping `generated` on the knowledge it wrote. The `globu-worker` program runs it unattended.
 - `/globu:issue-work` claims one issue with `globu-worker claim`, implements it here with the person watching and hands back with `globu-worker finish` on a yes.
 - `/globu:issue-watch` polls the projects of your manifest with `globu-worker poll`, claims up to the configured cap and delivers each issue through a subagent.
-- `/globu:issue-supervise` marks issues for a worker on another machine with `globu-worker delegate` and follows `globu-worker events` over SSH until each run is handed back, released or needs a person.
+- `/globu:issue-supervise` marks issues for a worker with `globu-worker delegate` and follows `globu-worker events`, over SSH for another machine or from the worker's own home on this one, until each run is handed back, released or needs a person.
 - A session hook tells Claude which shards exist on this machine and when to consult them.
 - A guard hook blocks edits to read-only shards and makes Claude Code ask before edits to shards in `ask` mode. It covers the file tools and, best effort, shell commands.
 - An edit hook validates a base right after Claude edits a file in it. Errors block the edit; warnings about OKF fields such as `status`, `verified` or `stale_after` are passed to Claude without blocking.

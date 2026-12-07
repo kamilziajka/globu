@@ -1,5 +1,8 @@
 # Knowledge base update log
 
+## 2026-12-07
+* Documented the local target of issue-supervise in [plugin skills](./skills.md): a supervise.yaml without host watches a worker on the same machine through its GLOBU_HOME, and a missing worker home is reported.
+
 ## 2026-12-04
 * [globu-worker](./worker.md#events): the question of a release is also read under a heading Open questions.
 * [globu-worker](./worker.md#commands): the question of a release stays next to the two newest messages, and once prints no child lines.

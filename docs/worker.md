@@ -2,6 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups and a run"
+generated: { by: "globu/1.4.0", at: 2026-12-07T14:22:13Z }
 ---
 
 # globu-worker
@@ -685,7 +686,7 @@ The exit code names the event that ended it: 0 for `handed-back` and any other t
 ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 ```
 
-After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
+After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine over SSH, or on the same machine with `GLOBU_HOME` set to the worker's home.
 
 ## Logs and diagnostics
 
