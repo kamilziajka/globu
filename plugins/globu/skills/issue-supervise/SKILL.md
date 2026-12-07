@@ -1,6 +1,6 @@
 ---
 name: issue-supervise
-description: Delegate Jira issues to a Globu worker, on another machine or on this one in its own home, and wait for each run from this session. Marks the issue through Jira with globu-worker delegate, follows the worker's events in the background, over SSH or directly from the worker's home, and reports the pull requests, the release reason and the handback's question or what the machine needs. Use when the user asks to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
+description: Delegate Jira issues to a Globu worker, on another machine or on this one in its own home, and wait for each run from this session. Marks the issue through Jira with globu-worker delegate, follows the worker's events in the background, over SSH or directly from the worker's home, and reports the pull requests, the release reason and the handback's question or what the machine needs. Use when the user asks to deliver the issues issue-plan filed or to plan, create issues and deliver with a worker set up in supervise.yaml, to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
 ---
 
 # Supervise a worker
