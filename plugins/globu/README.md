@@ -7,6 +7,7 @@ Claude Code plugin that keeps [OKF](https://github.com/GoogleCloudPlatform/open-
 - `/globu:update-knowledge` writes what a session learned to the right base or shard and stamps `generated` on the docs it wrote, adding `verified` only when you confirm the content.
 - `/globu:issue-check` reads a Jira issue and checks with `globu resolve` that each reference exists on its repo's default branch.
 - `/globu:issue-fix` runs that check and rewrites the broken references in the issue after the user confirms the edit.
+- `/globu:issue-plan` drafts the issues of an agreed plan with resolved references, files them with `globu-worker file` on a yes, with repository markers and `Blocks` links, checks each and offers to delegate them.
 - `/globu:issue-deliver` implements an issue from a brief that names the issue, the worktree and the referenced files, and writes a handback, stamping `generated` on the knowledge it wrote. The `globu-worker` program runs it unattended.
 - `/globu:issue-work` claims one issue with `globu-worker claim`, implements it here with the person watching and hands back with `globu-worker finish` on a yes.
 - `/globu:issue-watch` polls the projects of your manifest with `globu-worker poll`, claims up to the configured cap and delivers each issue through a subagent.
