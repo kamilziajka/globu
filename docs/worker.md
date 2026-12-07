@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T16:16:36Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T18:12:06Z }
 ---
 
 # globu-worker
@@ -236,13 +236,13 @@ A profile lets whoever triages an issue choose the model or the spend of its run
 defaults:
   claude: { model: claude-opus-5-5 }
   profiles:
-    powerful: { model: claude-fable-5-1, maxBudgetUsd: 12 }
+    powerful: { model: claude-fable-5-2, maxBudgetUsd: 12 }
     cheap: { model: claude-sonnet-5-5, maxTurns: 40 }
 ```
 
 A label on the issue picks one: `model:<name>`, with the prefix set by `jira.profile.labelPrefix`. The profile is the fifth layer of [the resolution](#how-a-runs-settings-are-resolved), above the shard entry and merged key by key, so `model:cheap` above gives the run Sonnet, 40 turns and the budget of the layers below. An issue without such a label runs with the settings of the four layers.
 
-- **Built-in names.** `fable`, `opus`, `sonnet` and `haiku` ship as profiles that set only the model, to `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`. A configured profile of the same name replaces one of them, and a project's profile replaces one of `defaults` with the same name.
+- **Built-in names.** `fable`, `opus`, `sonnet` and `haiku` ship as profiles that set only the model, to `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`. A configured profile of the same name replaces one of them, and a project's profile replaces one of `defaults` with the same name.
 - **Real model ids only.** A profile's `model` is passed to `--model` as written. A label names a profile, never a model, so whoever can label an issue can pick only what the configuration offers and cannot raise the spend past it.
 - **A bad label.** An issue whose label names no profile, or that has two such labels, is released with a comment that lists the profiles its project has, as an issue with a bad repository marker is. Nothing runs.
 - **Repairs and retries.** The run records the profile it used, and a [repair](#following-its-pull-requests) of its pull request uses the same one. `retry` reads the issue again, so it takes the label that is on the issue then: label a failed issue `model:fable` and retry it to give it the stronger model.

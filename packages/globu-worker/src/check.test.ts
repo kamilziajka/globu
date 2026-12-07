@@ -151,7 +151,7 @@ describe("checkAccess", () => {
     ]);
     expect(detail(checks, "shards")).toBe("backend");
     expect(detail(checks, "profiles")).toBe(
-      "project default: model:fable claude-fable-5-1, model:opus claude-opus-5-5, model:sonnet claude-sonnet-5-5, model:haiku claude-haiku-5-5"
+      "project default: model:fable claude-fable-5-2, model:opus claude-opus-5-5, model:sonnet claude-sonnet-5-5, model:haiku claude-haiku-5-5"
     );
     expect(detail(checks, "git")).toBe("a run commits as Agent <agent@acme.example>");
     const ident = calls.filter((call) => call.args[0] === "var");
