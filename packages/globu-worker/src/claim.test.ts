@@ -44,6 +44,22 @@ describe("firstClaim", () => {
     expect(firstClaim([at(0, other)], "aa")).toBe(false);
   });
 
+  it("keeps the window open across comments that do not end an attempt", () => {
+    const between = [at(0, other), at(1, "Looks good to me."), at(2, own)];
+    expect(firstClaim(between, "bb")).toBe(true);
+    expect(firstClaim(between, "aa")).toBe(false);
+    const handback =
+      "## Summary\n\nDone.\n\n---\n\nPull requests:\n- https://github.com/o/r/pull/1\n\nRun MR-7-y as Bot: 3 turns.";
+    expect(firstClaim([at(0, other), at(1, handback), at(2, own)], "aa")).toBe(true);
+    expect(firstClaim([at(0, other), at(1, "Pull requests:\n- none yet"), at(2, own)], "aa")).toBe(false);
+  });
+
+  it("lets a mark exactly ten minutes after the winner win and one a minute earlier lose", () => {
+    expect(CLAIM_WINDOW_MS).toBe(10 * 60_000);
+    expect(firstClaim([at(0, other), at(9, own)], "aa")).toBe(false);
+    expect(firstClaim([at(0, other), at(10, own)], "aa")).toBe(true);
+  });
+
   it("counts only marks that won, so a stale mark holds an issue for the window and no longer", () => {
     const lost = claimMark("MR-7-z", "mac", "cc").body;
     expect(firstClaim([at(0, other), at(5, lost), at(9, own)], "aa")).toBe(false);
