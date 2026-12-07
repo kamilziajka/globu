@@ -60,7 +60,7 @@ With the local form, check the home before anything else: when the directory `<h
 
    | Exit code | Last event | Report |
    |---|---|---|
-   | 0 | `handed-back` | The pull requests from `pullRequests`, the `outcome` and the `followUps` filed. Read the handback with `gh pr view <url> --json body --jq .body`, it is the pull request's body, and give its Summary and Open points |
+   | 0 | `handed-back` | The pull requests from `pullRequests`, the `outcome`, the `followUps` filed and the verdict of the handback check from `check` (`agrees`, `disagrees` or `not run`) when there is one. When it is `disagrees`, say plainly that the check disagrees with the outcome and give the `## Handback check` section of the body next to the Summary. Read the handback with `gh pr view <url> --json body --jq .body`, it is the pull request's body, and give its Summary and Open points |
    | 10 | `released` | The `reason` in full and, when the event has one, the `question` the handback asked. `environment: true` means the machine was at fault, see 69 |
    | 11 | `conflict`, `needs-human` | The pull request in `pullRequest` and that it needs a person. After a `conflict` the worker repairs it on its own while repairs are left: watch again with `--until repaired,needs-human,stopped` to wait for the end of that |
    | 69 | `stopped` | The worker stopped. With `machine: true` the `reason` is what the machine needs. With `machine: false` someone stopped it with a signal. Nothing runs until it is started again on its machine |
