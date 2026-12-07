@@ -1,6 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-07
+* [Plugin skills](./skills.md#issue-watch): `issue-watch` starts each subagent on the model the run's settings resolve to, `worker.claude.model` of the project and shard, and names the session's model once at the start for runs without one. [globu-worker](./worker.md#commands): `claim --json` prints that model as `model`, or `null`.
 * Documented the local target of issue-supervise in [plugin skills](./skills.md): a supervise.yaml without host watches a worker on the same machine through its GLOBU_HOME and runs status there before it delegates. A missing worker home is reported.
 * [Plugin skills](./skills.md#issue-plan): a tenth skill, `issue-plan`, turns a plan agreed in the session into Jira issues in the project's own format with resolved references and the target shard, shows them as a table, files them only on a yes, runs the `issue-check` analysis on each and offers to delegate and watch them. The READMEs, [overview](./overview.md) and [architecture](./architecture.md) list ten skills.
 * [globu-worker](./worker.md#filing-a-plan): `file <plan>` creates the issues of a JSON plan in order with their repository markers, links each to its blockers with the first of `jira.blockingLinks`, reads every chain back and writes the keys into the plan so a second run files only the rest. Filing goes through this command rather than the Atlassian MCP server, so the skill needs no Jira tool and reuses the worker's Jira client.

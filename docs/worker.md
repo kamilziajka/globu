@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:13:46Z }
 ---
 
 # globu-worker
@@ -299,7 +299,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `file <plan> [--session] [--json]` | Files the issues of a plan in Jira, in order, with their repository markers and blocking links, see [filing a plan](#filing-a-plan). Never makes an issue eligible: that stays `delegate`. `--session` reads the session's home |
 | `run` | Shard bootstrap and `check`, then `once` on the configured interval until `SIGINT` or `SIGTERM`. A failed check stops it before the first cycle. A signal during a cycle lets the cycle finish |
 | `poll [--json]` | The dry run of `once`, for a session: what could be claimed now and why, touching nothing |
-| `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record and the paths of the brief, the tree, the handback and the companions |
+| `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record, the paths of the brief, the tree, the handback and the companions, and `model`, the `claude.model` the run's settings resolve to or `null` |
 | `finish <run-id> [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason |
 | `release <run-id> --reason <text> [--json]` | Give a prepared run's issue back with that reason and remove its worktrees |
 | `events [--since <seq>] [--issue <key>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. Reads only the worker's home and needs no `worker.yaml` or secrets |
