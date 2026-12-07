@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T16:09:26Z }
 ---
 
 # globu-worker
@@ -302,7 +302,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record and the paths of the brief, the tree, the handback and the companions |
 | `finish <run-id> [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason |
 | `release <run-id> --reason <text> [--json]` | Give a prepared run's issue back with that reason and remove its worktrees |
-| `events [--since <seq>] [--issue <key>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. Reads only the worker's home and needs no `worker.yaml` or secrets |
+| `events [--since <seq>] [--issue <keys>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. With several keys and `--follow` it follows them as [one set](#following-a-set-of-issues). Reads only the worker's home and needs no `worker.yaml` or secrets |
 | `status [--json]` | Says whether a command that cycles holds `worker.lock` in the home, which one with its pid, host and start time, and what holds it from claiming: the day cap or the subscription limit with when it ends, or the open pull request cap of its last cycle. Also the projects the home serves, the time of the last cycle and, when no worker runs, the last stop of the loop with its reason. Exits 0 while a worker cycles and claims, 75 while one cycles but is held and 69 when none runs. Reads only the worker's home and needs no secrets, see [status](#status) |
 | `hold <resource>[,<resource>] [--wait <duration>] -- <command> [args]` | Takes the lock files of those [exclusive resources](#exclusive-resources), runs the command and deletes them when it ends, passing its exit code through. Needs no `worker.yaml` or secrets. See [hold](#hold) |
 
@@ -708,15 +708,38 @@ A dry run (`once --dry-run`, `poll`, `why`) emits no events, since nothing happe
 
 - `--json` prints each event as one JSON object per line instead.
 - `--since <seq>` prints the events after that number, from every day's log. Without it the command starts at the beginning of today's log.
-- `--issue <key>` keeps that issue's events, and a `stopped`, which concerns every issue.
+- `--issue <keys>` keeps the events of those issues, one key or several separated by commas, and a `stopped`, which concerns every issue.
 - `--follow` keeps printing new events until `SIGINT` or `SIGTERM`.
-- `--until <types>` ends the command at the first event of one of those types, separated by commas. With `--follow --issue` and no `--until` it is `handed-back,released,stopped,needs-human,conflict`: an outcome or trouble. Progress is printed and does not end it.
+- `--until <types>` ends the command at the first event of one of those types, separated by commas. With `--follow` and one `--issue` key and no `--until` it is `handed-back,released,stopped,needs-human,conflict`: an outcome or trouble. Progress is printed and does not end it.
 
 The exit code names the event that ended it: 0 for `handed-back` and any other type (and for a signal or the end of the stored events), 10 for `released`, 11 for `needs-human`, `conflict` and `checks-failing`, 69 for `stopped`. So another machine can wait for a run with nothing listening on the network:
 
 ```
 ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 ```
+
+#### Following a set of issues
+
+With `--follow`, two or more `--issue` keys and no `--until`, the command follows the keys as one set, such as the issues of a plan chained with `Blocks` links. It keeps a state per issue from every event of the set in the logs, those before `--since` included, and returns only when the set needs a person or is finished. A hand back alone does not end it while other issues of the set can still run.
+
+| Exit code | When |
+|---|---|
+| 0 | Every issue of the set is merged or closed, or a signal ended the command |
+| 10 | An issue of the set was released |
+| 11 | A pull request of the set has a `conflict` or `needs-human` |
+| 12 | Only merges hold the set: every open issue is handed back or waits on a blocker, and at least one is handed back |
+| 69 | The worker stopped |
+
+Exit 12 fires when the set becomes held, not while it stays held, so a command started again with `--since` after it waits for the next change instead of returning at once. When it returns it prints one line per issue after the events, or with `--json` one object `{"summary": {"issues": [...], "held": ..., "merge": [...]}}`:
+
+```
+KLAYBOY-124 merged
+KLAYBOY-125 handed back, waiting for your merge: https://github.com/acme/klayboy/pull/88
+KLAYBOY-126 waiting on KLAYBOY-125
+held only by merges, merge in this order: KLAYBOY-125
+```
+
+An issue reads `not seen by the worker yet`, `running`, `queued behind <hold>`, `waiting on <keys>`, `handed back, waiting for your merge`, `checks failing, the worker repairs it`, `needs a person`, `released: <reason>`, `merged` or `closed without a merge`. The merge order puts first the pull requests that another issue of the set waits on, then the rest in the order of `--issue`.
 
 After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine over SSH, or on the same machine with `GLOBU_HOME` set to the worker's home.
 

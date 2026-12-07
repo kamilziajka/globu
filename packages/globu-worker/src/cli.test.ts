@@ -719,6 +719,19 @@ describe("globu-worker", () => {
     const until = ["events", "--follow", "--issue", "MR-7", "--until", "claimed"];
     expect(await workerMain(until, chosen, bare, { ...quiet(), now })).toBe(0);
     expect(chosen.stdout).toBe(`2 ${STAMP} MR-7 claimed\n`);
+    const set = captureIo(cwd);
+    const both = ["events", "--follow", "--since", "1", "--issue", "MR-7, MR-8,MR-7"];
+    expect(await workerMain(both, set, bare, { ...quiet(), now })).toBe(10);
+    expect(set.stdout).toBe(
+      [
+        `2 ${STAMP} MR-7 claimed`,
+        `3 ${STAMP} MR-8 claimed`,
+        `4 ${STAMP} MR-7 released reason="no commits"`,
+        "MR-7 released: no commits",
+        "MR-8 running",
+        ""
+      ].join("\n")
+    );
 
     const signals = new EventEmitter();
     const stopped = captureIo(cwd);
@@ -742,6 +755,8 @@ describe("globu-worker", () => {
     expect(refused.stderr).toContain('unknown event type "done"');
     expect(await workerMain(["events", "--since", "x"], refused, bare, quiet())).toBe(1);
     expect(refused.stderr).toContain('invalid sequence number "x"');
+    expect(await workerMain(["events", "--issue", " ,"], refused, bare, quiet())).toBe(1);
+    expect(refused.stderr).toContain('no issue key in " ,"');
   });
 
   it("loops until a signal arrives, during a cycle or during the pause", async () => {

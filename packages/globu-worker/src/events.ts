@@ -50,6 +50,7 @@ const LOG_SUFFIX = ".log";
 export const FOLLOW_MS = 1000;
 export const RELEASED_EXIT = 10;
 export const ATTENTION_EXIT = 11;
+export const MERGE_EXIT = 12;
 export const STOPPED_EXIT = 69;
 export const OUTCOME_TYPES: EventType[] = ["handed-back", "released", "stopped", "needs-human", "conflict"];
 const EXIT_CODES: Partial<Record<EventType, number>> = {
@@ -138,13 +139,22 @@ function eventOf(line: string): WorkerEvent | null {
   return typeof event.seq === "number" && typeof event.type === "string" ? (event as WorkerEvent) : null;
 }
 
-export type EventQuery = { since?: number; issue?: string; from: string | null };
+export type EventQuery = { since?: number; issues?: string[]; from: string | null };
 
-function day(date: string): string {
+export function day(date: string): string {
   return date.slice(0, 10);
 }
 
-function storedEvents(logs: string, from: string | null): WorkerEvent[] {
+export function parseIssues(value: string): string[] {
+  const keys = value
+    .split(",")
+    .map((key) => key.trim())
+    .filter((key) => key !== "");
+  if (keys.length === 0) throw new Error(`no issue key in "${value}"`);
+  return [...new Set(keys)];
+}
+
+export function storedEvents(logs: string, from: string | null): WorkerEvent[] {
   if (!fs.existsSync(logs)) return [];
   const first = from === null ? "" : `${LOG_PREFIX}${from}${LOG_SUFFIX}`;
   return fs
@@ -156,14 +166,16 @@ function storedEvents(logs: string, from: string | null): WorkerEvent[] {
     .sort((a, b) => a.seq - b.seq);
 }
 
-function matching(events: WorkerEvent[], since: number | undefined, issue: string | undefined): WorkerEvent[] {
-  return events
-    .filter((event) => event.seq > (since ?? 0))
-    .filter((event) => issue === undefined || event.key === issue || event.type === "stopped");
+export function concerns(event: WorkerEvent, issues: string[] | undefined): boolean {
+  return issues === undefined || event.type === "stopped" || (event.key !== undefined && issues.includes(event.key));
+}
+
+function matching(events: WorkerEvent[], since: number | undefined, issues: string[] | undefined): WorkerEvent[] {
+  return events.filter((event) => event.seq > (since ?? 0)).filter((event) => concerns(event, issues));
 }
 
 export function readEvents(logs: string, query: EventQuery): WorkerEvent[] {
-  return matching(storedEvents(logs, query.from), query.since, query.issue);
+  return matching(storedEvents(logs, query.from), query.since, query.issues);
 }
 
 function valueText(value: unknown): string {
@@ -176,7 +188,7 @@ export function formatEvent(event: WorkerEvent): string {
   return [seq, time, key ?? "-", type, ...details].join(" ");
 }
 
-export type WatchOptions = { since?: number; issue?: string; follow: boolean; until: EventType[]; json: boolean };
+export type WatchOptions = { since?: number; issues?: string[]; follow: boolean; until: EventType[]; json: boolean };
 export type WatchDeps = {
   logs: string;
   now: () => Date;
@@ -192,7 +204,7 @@ export async function watchEvents(deps: WatchDeps, options: WatchOptions): Promi
     const stored = storedEvents(deps.logs, from);
     const last = stored.at(-1);
     if (last !== undefined) from = day(last.time);
-    for (const event of matching(stored, since, options.issue)) {
+    for (const event of matching(stored, since, options.issues)) {
       deps.out(options.json ? JSON.stringify(event) : formatEvent(event));
       since = event.seq;
       if (options.until.includes(event.type)) return EXIT_CODES[event.type] ?? 0;
