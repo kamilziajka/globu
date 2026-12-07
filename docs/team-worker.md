@@ -11,7 +11,7 @@ The worker described in [globu-worker](./worker.md) usually runs on its owner's 
 
 The recipe has not yet been followed from a clean machine to a merged pull request. Until it has, treat each step as the intended setup and [the gaps](#known-gaps) as what a first run is expected to find.
 
-Out of scope: several workers serving one Jira project (the claim is a read-back that is enough for one worker only), a queue between workers and a hosted service.
+Out of scope: a queue between workers and a hosted service.
 
 ## 1. The accounts
 
