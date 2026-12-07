@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:09:35Z }
 ---
 
 # globu-worker
@@ -300,8 +300,8 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `run` | Shard bootstrap and `check`, then `once` on the configured interval until `SIGINT` or `SIGTERM`. A failed check stops it before the first cycle. A signal during a cycle lets the cycle finish |
 | `poll [--json]` | The dry run of `once`, for a session: what could be claimed now and why, touching nothing |
 | `claim <key> [--json]` | Steps 3 to 7 of a run for a session: claim the issue, resolve its references, add the worktrees and write the brief, then stop with the run `prepared` and the worktrees in place. Prints the run directory; `--json` adds the record and the paths of the brief, the tree, the handback and the companions |
-| `finish <run-id> [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason |
-| `release <run-id> --reason <text> [--json]` | Give a prepared run's issue back with that reason and remove its worktrees |
+| `finish <run-id> [--model <id>] [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason. `--model` records the [model](#the-model) the session ran on |
+| `release <run-id> --reason <text> [--model <id>] [--json]` | Give a prepared run's issue back with that reason and remove its worktrees. `--model` as for `finish` |
 | `events [--since <seq>] [--issue <key>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. Reads only the worker's home and needs no `worker.yaml` or secrets |
 | `status [--json]` | Says whether a command that cycles holds `worker.lock` in the home, which one with its pid, host and start time, and what holds it from claiming: the day cap or the subscription limit with when it ends, or the open pull request cap of its last cycle. Also the projects the home serves, the time of the last cycle and, when no worker runs, the last stop of the loop with its reason. Exits 0 while a worker cycles and claims, 75 while one cycles but is held and 69 when none runs. Reads only the worker's home and needs no secrets, see [status](#status) |
 | `hold <resource>[,<resource>] [--wait <duration>] -- <command> [args]` | Takes the lock files of those [exclusive resources](#exclusive-resources), runs the command and deletes them when it ends, passing its exit code through. Needs no `worker.yaml` or secrets. See [hold](#hold) |
@@ -497,7 +497,18 @@ A release moves the issue back to `statuses.released`, unassigns it, adds `block
 
 A problem of the machine is not the issue's fault. There are two kinds. A program cannot start at all: the setup shell is missing, or a setup command, `claude`, `git` or `gh` is not found. Or Windows ended a program the worker started: it exits with an NTSTATUS error, a code from `0xC0000000` up, such as `0xC0000142` when the console it ran in was taken away or `0xC0000005` when it crashed. No program returns such a code as its own result. This covers the `git` that the Globu library runs for the worker too, in the reference check of step 5 and for the default branch of a worktree: `globu` alone takes a failed `git` there as an answer, such as a reference that is not on the default branch, while the worker takes one that did not start or that Windows ended as a problem of the machine. The same goes for the merge of a repair, where a plain failure is a conflict for Claude to resolve. Such a release says "could not start `<program>`: not found on PATH" or "Windows ended `<program>` with status 0xC0000142" rather than a plain exit code, does not add `blockedLabel`, says on the issue that the machine needs fixing and sets `environment: true` in `run.json`. The `run` loop and `start --mode auto` then stop with exit code 69 (`EX_UNAVAILABLE`), since every next issue would fail the same way, and [notify](#notifications) `stopped`; once the machine is fixed, starting the worker again takes the issue up on the next poll. A failed repair for that reason does not count against `repairs`.
 
-Every footer, in the pull request body and in the Jira comment, names the run id, the Jira account and GitHub login the worker acted as, turns, with the number of segments when there is more than one, cost, wall time with the part of it spent in the model API, the blocked writes and the denied tool calls, each listed on a line of its own, a denied call followed by its reason: `- denied Bash: ls /Library - Permission to use Bash has been denied because Claude Code is running in don't ask mode. The command is covered by Bash(ls*) in allowedTools, so the likely cause is a path outside the run's directories.` A run driven from a session names the session instead of the turns, the cost and the blocked writes, which only the headless stream can count. Until Atlassian ships agent identities a run acts as whoever holds the tokens, and the footer records which identity that was.
+Every footer, in the pull request body and in the Jira comment, names the run id, the Jira account and GitHub login the worker acted as, the [model](#the-model), turns, with the number of segments when there is more than one, cost, wall time with the part of it spent in the model API, the blocked writes and the denied tool calls, each listed on a line of its own, a denied call followed by its reason: `- denied Bash: ls /Library - Permission to use Bash has been denied because Claude Code is running in don't ask mode. The command is covered by Bash(ls*) in allowedTools, so the likely cause is a path outside the run's directories.` A run driven from a session names the session instead of the turns, the cost and the blocked writes, which only the headless stream can count. Until Atlassian ships agent identities a run acts as whoever holds the tokens, and the footer records which identity that was.
+
+### The model
+
+`run.json` keeps the model of a run under `model`, so runs on different models can be compared:
+
+| Field | What it holds |
+|---|---|
+| `requested` | The `claude.model` the run was started with. Left out when none was set, and then the run took the default of the Claude home |
+| `reported` | The model the `init` line of the stream named, the full model id even when `requested` is an alias |
+
+The footer, the first `running` event and the `handed-back` and `released` events name the model as `requested`, as `reported` when nothing was requested, or as `opus (claude-opus-5-5)` when an alias was requested and the stream named the model behind it. The `running` events while Claude runs carry the stream's `model`. `events --json` prints all of them. A run driven from a session records the model only when the session passes it with `finish --model` or `release --model`, as `reported`; without the flag `run.json`, the footer and the events leave it out. A record written before the field existed has no `model` and loads as before. The models of subagents inside a run are not recorded.
 
 ### The outcome
 
@@ -680,10 +691,10 @@ Every event has `seq`, a number that rises by one per event and keeps rising acr
 | `waiting` | An issue waits, or the worker claims nothing | `on`: the keys of the blockers, or the holder of an [exclusive resource](#exclusive-resources). Without a key, `limit`: `day cap`, `subscription limit` or `open pull requests`, with its figures (`percent` is the configured `limits.subscription`) |
 | `resumed` | A limit no longer holds | `limit` |
 | `setup` | A setup command started or ended | `shard`, `command`, `outcome`: `started`, `ok`, `failed` or `timed out` |
-| `running` | Claude started, and every 30 s while it runs when the turn count changed | `tree` at the start, then `turns` and `costUsd` as the stream reports them: the cost is known at the end of a [segment](#segments) |
+| `running` | Claude started, and every 30 s while it runs when the turn count changed | `tree` and the requested `model` at the start, then `turns`, `costUsd` and the `model` as the stream reports them: the cost is known at the end of a [segment](#segments) |
 | `pushing` | The run has commits and pushes them | |
-| `handed-back` | The pull requests are open | `pullRequests`, `outcome`, `followUps` when issues were filed |
-| `released` | The issue went back | `reason`, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points` (a heading `Open questions` counts too), or the first one anywhere in a handback without that section. A section with no question in it gives none |
+| `handed-back` | The pull requests are open | `pullRequests`, `outcome`, `followUps` when issues were filed, `model` when it is known, see [the model](#the-model) |
+| `released` | The issue went back | `reason`, `model` when it is known, `environment` (true for a machine problem), `question`: the first question under the handback's `Open points` (a heading `Open questions` counts too), or the first one anywhere in a handback without that section. A section with no question in it gives none |
 | `conflict`, `checks-failing` | A pull request of the worker entered that state | `pullRequest` |
 | `repair`, `repaired`, `repair-failed` | A repair started and how it ended | `pullRequest`, `attempt`, `reason`, `exhausted` |
 | `needs-human` | The last allowed repair failed | `pullRequest` |

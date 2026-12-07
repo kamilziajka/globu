@@ -56,6 +56,7 @@ import {
   isTerminal,
   loadRun,
   loadRuns,
+  modelName,
   newRun,
   newRunId,
   pruneRuns,
@@ -63,6 +64,7 @@ import {
   type RunState,
   removeLinks,
   removeTree,
+  runModel,
   runsDir,
   type StoredRun,
   saveRun,
@@ -330,14 +332,16 @@ function inRunTree(result: RefResult, worktrees: Worktree[]): RefResult {
 function footer(record: RunRecord, now: Date): string {
   const github = record.identity.github === null ? "" : `, GitHub ${record.identity.github}`;
   const elapsed = minutes(now.getTime() - new Date(record.startedAt).getTime());
+  const model = modelName(record);
+  const on = model === null ? "" : ` on ${model}`;
   if (record.driver === "session") {
-    return `Run ${record.id} as ${record.identity.jira}${github} from a Claude Code session, ${elapsed}.`;
+    return `Run ${record.id} as ${record.identity.jira}${github} from a Claude Code session${on}, ${elapsed}.`;
   }
   const denied = deniedCalls(record);
   const segments = (record.segments ?? 1) > 1 ? ` in ${record.segments} segments` : "";
   const api = record.apiMs ? `, ${minutes(record.apiMs)} of it in the model API` : "";
   const lines = [
-    `Run ${record.id} as ${record.identity.jira}${github}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.`,
+    `Run ${record.id} as ${record.identity.jira}${github}${on}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.`,
     ...record.blocked.map((text) => `- ${text}`),
     ...denied.map((entry) => `- denied ${deniedLine(entry)}`)
   ];
@@ -346,6 +350,11 @@ function footer(record: RunRecord, now: Date): string {
 
 function emitFor(deps: WorkerDeps, record: RunRecord, type: EventType, fields: Record<string, unknown> = {}) {
   return emit(type, { run: record.id, key: record.key, ...fields }, deps.now()) as WorkerEvent;
+}
+
+function withModel(record: RunRecord, fields: Record<string, unknown>): Record<string, unknown> {
+  const model = modelName(record);
+  return model === null ? fields : { ...fields, model };
 }
 
 async function tell(deps: WorkerDeps, record: RunRecord, event: WorkerEvent): Promise<void> {
@@ -373,11 +382,16 @@ async function release(
   record.reason = reason;
   endRun(record, deps.now());
   const question = handback === null ? null : handbackQuestion(handback);
-  const event = emitFor(deps, record, "released", {
-    reason,
-    environment: record.environment === true,
-    ...(question === null ? {} : { question })
-  });
+  const event = emitFor(
+    deps,
+    record,
+    "released",
+    withModel(record, {
+      reason,
+      environment: record.environment === true,
+      ...(question === null ? {} : { question })
+    })
+  );
   const machine = record.environment
     ? `\n\nThis is a problem with the worker's machine, not with the issue, so it is not labelled ${config.jira.blockedLabel} and the worker stops until the machine is fixed.`
     : "";
@@ -707,8 +721,9 @@ async function runClaude(
   const streamFile = path.join(dir, "claude.jsonl");
   fs.writeFileSync(streamFile, "");
   record.state = "running";
+  record.model = runModel(claude.model, null);
   persist(deps, dir, record);
-  emitFor(deps, record, "running", { tree: cwd });
+  emitFor(deps, record, "running", withModel(record, { tree: cwd }));
   const platform = deps.platform ?? process.platform;
   const bin = launcherDir(deps.home);
   writeLaunchers(bin, process.execPath, WORKER_SCRIPT, platform);
@@ -746,6 +761,7 @@ async function runClaude(
     claude.allowedTools,
     deps.config.claude.configDir === "user"
   );
+  record.model = runModel(claude.model, summary.model);
   record.costUsd = summary.costUsd;
   record.turns = summary.turns;
   record.blocked = summary.blocked;
@@ -828,11 +844,16 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
     }))
   ]);
   forgetFiled(deps.home, issue.key);
-  const event = emitFor(deps, record, "handed-back", {
-    pullRequests: record.pullRequests,
-    outcome: met,
-    ...(keys.length > 0 ? { followUps: keys } : {})
-  });
+  const event = emitFor(
+    deps,
+    record,
+    "handed-back",
+    withModel(record, {
+      pullRequests: record.pullRequests,
+      outcome: met,
+      ...(keys.length > 0 ? { followUps: keys } : {})
+    })
+  );
   await tell(deps, record, event);
   return record;
 }
@@ -922,10 +943,11 @@ function preparedRun(deps: WorkerDeps, id: string): Prepared {
   };
 }
 
-export async function finishRun(deps: WorkerDeps, id: string): Promise<RunRecord> {
+export async function finishRun(deps: WorkerDeps, id: string, model?: string): Promise<RunRecord> {
   await postUnposted(deps);
   const prepared = preparedRun(deps, id);
   const { record, dir, worktrees } = prepared;
+  record.model = runModel(undefined, model);
   try {
     await conclude(deps, prepared, null);
   } catch (err) {
@@ -938,10 +960,11 @@ export async function finishRun(deps: WorkerDeps, id: string): Promise<RunRecord
   return record;
 }
 
-export async function releaseRun(deps: WorkerDeps, id: string, reason: string): Promise<RunRecord> {
+export async function releaseRun(deps: WorkerDeps, id: string, reason: string, model?: string): Promise<RunRecord> {
   await postUnposted(deps);
   const { dir, record } = loadRun(deps.home, id);
   if (isTerminal(record.state)) throw new Error(`run ${id} is already ${record.state}`);
+  record.model = runModel(undefined, model);
   const worktrees = restoreWorktrees(record);
   await release(deps, record, reason);
   discard(dir, worktrees);
