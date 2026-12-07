@@ -2,6 +2,7 @@
 type: "Reference"
 title: "Plugin skills"
 description: "The nine skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:24:53Z }
 ---
 
 # Plugin skills
@@ -72,7 +73,7 @@ Each cycle it runs `globu-worker poll`, claims candidates with `globu-worker cla
 
 Delegates issues to a [globu-worker](./worker.md) that cycles on another machine and waits for each run from the current session, without implementing anything here. Claude picks it when the user asks to delegate, hand off or send an issue to the worker on another machine, to supervise or watch a remote worker, or to resume watching an issue it runs.
 
-Jira is the only channel into the worker. The skill marks an issue with `globu-worker delegate <KEY> --session` on this machine and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says on the worker's machine. It then starts `ssh <host> globu-worker events --follow --issue <KEY> --since <seq>` in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
+Jira is the only channel into the worker. Before it delegates, the skill runs `ssh <host> globu-worker status` and tells the user when no worker runs there or a limit holds it, with the [exit code](./worker.md#status) telling the three apart. It marks an issue with `globu-worker delegate <KEY> --session` on this machine and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says on the worker's machine. It then starts `ssh <host> globu-worker events --follow --issue <KEY> --since <seq>` in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
 
 The host, the user and the command for `globu-worker` on it come from `supervise.yaml` in the session's Globu home, so the skill names no machine:
 

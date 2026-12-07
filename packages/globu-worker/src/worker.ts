@@ -88,7 +88,13 @@ export type WorkerDeps = {
   onPlan?: (plan: PlanEntry[]) => void;
   onFollowUps?: (rows: FollowUpRow[]) => void;
 };
-export type LimitHold = { kind: "day cap" | "subscription limit"; line: string; detail: Record<string, unknown> };
+export type LimitHold = {
+  kind: "day cap" | "subscription limit";
+  reason: string;
+  line: string;
+  until: string;
+  detail: Record<string, unknown>;
+};
 export type SaidHold = { current: LimitHold | null };
 export type OnceOptions = { dryRun?: boolean; issue?: string; repair?: string; hold?: SaidHold };
 export type FollowUpRow = {
@@ -1368,18 +1374,25 @@ export function projectHolds(deps: WorkerDeps, holder: string): ProjectHolds {
   };
 }
 
-function limitHold(deps: WorkerDeps): LimitHold | null {
+function nextDay(now: Date): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
+}
+
+export function limitHold(deps: Pick<WorkerDeps, "config" | "home" | "env" | "now">): LimitHold | null {
   const { config, home } = deps;
-  const spent = spentOn(loadRuns(home), deps.now());
+  const now = deps.now();
+  const spent = spentOn(loadRuns(home), now);
   if (spent >= config.limits.dayUsd) {
-    const line = `day cap of ${config.limits.dayUsd} USD reached (${spent.toFixed(2)} spent today), claiming nothing`;
-    return { kind: "day cap", line, detail: { capUsd: config.limits.dayUsd, spentUsd: spent } };
+    const reason = `day cap of ${config.limits.dayUsd} USD reached (${spent.toFixed(2)} spent today)`;
+    const detail = { capUsd: config.limits.dayUsd, spentUsd: spent };
+    return { kind: "day cap", reason, line: `${reason}, claiming nothing`, until: nextDay(now), detail };
   }
   const limit = config.limits.subscription;
-  const usage = overLimit(currentUsage(home, deps.env, deps.now()), limit);
+  const usage = overLimit(currentUsage(home, deps.env, now), limit);
   if (usage === null) return null;
-  const line = `subscription limit reached: ${holdReason(usage, limit)}, claiming nothing`;
-  return { kind: "subscription limit", line, detail: { ...usage, percent: limit } };
+  const reason = `subscription limit reached: ${holdReason(usage, limit)}`;
+  const detail = { ...usage, percent: limit };
+  return { kind: "subscription limit", reason, line: `${reason}, claiming nothing`, until: usage.resetsAt, detail };
 }
 
 export async function once(deps: WorkerDeps, options: OnceOptions = {}): Promise<OnceResult> {
