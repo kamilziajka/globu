@@ -816,6 +816,7 @@ describe("once", () => {
       GLOBU_HOME: world.home,
       CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
       GLOBU_WORKER_RUN: "1",
+      GLOBU_RUN_COMPANIONS: path.join(runDir, "companions/product"),
       GIT_AUTHOR_NAME: "Acme Agent",
       GIT_COMMITTER_EMAIL: "agent@acme.example"
     });

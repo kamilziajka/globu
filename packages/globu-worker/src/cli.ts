@@ -1,6 +1,6 @@
 import type { EventEmitter } from "node:events";
 import path from "node:path";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import type { Io } from "../../globu-cli/src/cli/index.js";
 import { useGitHubToken } from "../../globu-core/src/index.js";
 import { VERSION } from "../../knowledge-base/src/index.js";
@@ -45,6 +45,7 @@ import {
   finishRun,
   loop,
   nextCycle,
+  type OnceResult,
   once,
   releaseRun,
   stopOnMachineGit,
@@ -193,7 +194,7 @@ export async function workerMain(
   env: NodeJS.ProcessEnv,
   overrides: Overrides
 ): Promise<number> {
-  if (argv[0] === LAUNCHER_COMMAND) return launcherMain(argv.slice(1), io);
+  if (argv[0] === LAUNCHER_COMMAND) return launcherMain(argv.slice(1), io, env);
   const program = new Command("globu-worker")
     .description(DESCRIPTION)
     .version(VERSION)
@@ -281,13 +282,32 @@ export async function workerMain(
     .command("once")
     .description("poll once, claim what fits in the free slots, run each to the end and exit")
     .option("--dry-run", "print what would be claimed and why, touching nothing")
-    .option("--issue <key>", "take this issue instead of polling")
-    .option("--repair <url>", "repair this pull request of the worker instead of polling")
+    .option(
+      "--issue <keys>",
+      "take these issues one after another instead of polling, keys separated by commas or the option repeated",
+      (value: string, previous: string[] = []) => [...new Set([...previous, ...parseIssues(value)])]
+    )
+    .addOption(
+      new Option("--repair <url>", "repair this pull request of the worker instead of polling").conflicts("issue")
+    )
     .option("--json", "print machine-readable JSON")
-    .action(async (options: { dryRun?: boolean; issue?: string; repair?: string; json?: boolean }) => {
+    .action(async (options: { dryRun?: boolean; issue?: string[]; repair?: string; json?: boolean }) => {
       const deps = ownDeps();
-      const cycle = () => once(deps, { dryRun: options.dryRun, issue: options.issue, repair: options.repair });
-      const result = options.dryRun ? await cycle() : await owning(deps, "once", awake, cycle);
+      const result: OnceResult = { runs: [], plan: [] };
+      const cycle = async () => {
+        for (const issue of options.issue ?? [undefined]) {
+          try {
+            const one = await once(deps, { dryRun: options.dryRun, issue, repair: options.repair });
+            result.runs.push(...one.runs);
+            result.plan.push(...one.plan);
+          } catch (err) {
+            if (issue === undefined) throw err;
+            io.err(`globu-worker: ${issue}: ${(err as Error).message}`);
+            exitCode = 1;
+          }
+        }
+      };
+      await (options.dryRun ? cycle() : owning(deps, "once", awake, cycle));
       if (options.dryRun && options.issue === undefined && result.plan.length > 0) {
         io.out(nextCycle(deps.config, result.plan));
       }
