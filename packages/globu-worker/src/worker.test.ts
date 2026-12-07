@@ -1163,6 +1163,94 @@ describe("once", () => {
     expect(broken.io.stdout).toContain("MR-8\treleased: references that are not on the default branch:");
   });
 
+  it("runs a labelled issue with its profile's model and an unlabelled one with the default", async () => {
+    const world = setup();
+    world.config.defaults.claude = { model: "claude-opus-5-5" };
+    const labelled = await runWith(
+      world,
+      [issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:fable"] })],
+      { commit: true, handback: true },
+      { issue: "MR-1" }
+    );
+    expect(labelled.record).toMatchObject({ state: "handed-back", profile: "fable" });
+    const args = labelled.calls.claude[0].args.join(" ");
+    expect(args).toContain("--model claude-fable-5-1");
+    expect(args).toContain("--max-budget-usd 5");
+
+    const plain = await runWith(world, [issue("MR-2")], { commit: true, handback: true }, { issue: "MR-2" });
+    expect(plain.record?.profile).toBeUndefined();
+    expect(plain.calls.claude[0].args.join(" ")).toContain("--model claude-opus-5-5");
+  });
+
+  it("gives a run the model and the budget of a configured profile", async () => {
+    const world = setup();
+    world.config.defaults.profiles = { foobar: { model: "claude-foobar", maxBudgetUsd: 12 } };
+    const labels = ["agent-eligible", "repo:backend", "model:foobar"];
+    const { record, calls } = await runWith(
+      world,
+      [issue("MR-1", { labels })],
+      { commit: true, handback: true },
+      { issue: "MR-1" }
+    );
+    expect(record?.profile).toBe("foobar");
+    const args = calls.claude[0].args.join(" ");
+    expect(args).toContain("--model claude-foobar");
+    expect(args).toContain("--max-budget-usd 12");
+  });
+
+  it("names the profile and the model in a dry run", async () => {
+    const world = setup();
+    world.config.defaults.profiles = { capped: { maxBudgetUsd: 2 } };
+    const issues = [
+      issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:sonnet"] }),
+      issue("MR-2", { labels: ["agent-eligible", "repo:backend", "model:capped"] }),
+      issue("MR-3", { labels: ["agent-eligible", "repo:backend", "model:huge"] })
+    ];
+    world.config.limits.concurrent = 3;
+    world.config.limits.perShard = 3;
+    const jira = fakeJira(issues);
+    const { plan } = await once(deps(world, jira, fakeRunner({}, { gh: [], claude: [] })).worker, { dryRun: true });
+    expect(plan.map((entry) => entry.action)).toEqual([
+      "would claim and run in backend with claude-sonnet-5-5 from the profile sonnet (1 references resolved)",
+      "would claim and run in backend with Claude Code's default model from the profile capped (1 references resolved)",
+      "would release: the label model:huge names no profile: the profiles are fable, opus, sonnet, haiku, capped"
+    ]);
+    world.config.defaults.claude = { model: "claude-base" };
+    const based = await once(deps(world, fakeJira([issue("MR-4")]), fakeRunner({}, { gh: [], claude: [] })).worker, {
+      dryRun: true
+    });
+    expect(based.plan[0].action).toBe("would claim and run in backend with claude-base (1 references resolved)");
+  });
+
+  it("releases an issue whose profile label is unknown or given twice, and runs nothing", async () => {
+    const world = setup();
+    const unknown = await runWith(
+      world,
+      [issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:huge"] })],
+      { commit: true },
+      { issue: "MR-1" }
+    );
+    expectReleased(
+      unknown.jira,
+      unknown.record as RunRecord,
+      "the label model:huge names no profile: the profiles are fable, opus, sonnet, haiku"
+    );
+    expect(unknown.calls.claude).toEqual([]);
+
+    const twice = await runWith(
+      world,
+      [issue("MR-2", { labels: ["agent-eligible", "repo:backend", "model:fable", "model:haiku"] })],
+      { commit: true },
+      { issue: "MR-2" }
+    );
+    expectReleased(
+      twice.jira,
+      twice.record as RunRecord,
+      "the issue has 2 profile labels, model:fable and model:haiku: the profiles are fable, opus, sonnet, haiku"
+    );
+    expect(twice.calls.claude).toEqual([]);
+  });
+
   it("holds the exclusive resources for the whole run and waits while another process has one", async () => {
     const world = setup();
     world.config.defaults.exclusive = ["gpu"];

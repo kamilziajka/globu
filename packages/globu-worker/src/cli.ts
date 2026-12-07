@@ -18,7 +18,15 @@ import {
   workerConfigPath
 } from "./config.js";
 import { diagnosticsName, gapLines, writeDiagnostics } from "./diagnostics.js";
-import { fileSequence, OUTCOME_TYPES, parseSince, parseTypes, setSequence, watchEvents } from "./events.js";
+import {
+  fileSequence,
+  OUTCOME_TYPES,
+  parseIssues,
+  parseSince,
+  parseTypes,
+  setSequence,
+  watchEvents
+} from "./events.js";
 import { spawnRunner } from "./exec.js";
 import { hold, POLL_MS } from "./hold.js";
 import { jiraClient } from "./jira.js";
@@ -31,6 +39,7 @@ import { narrating, parseMode, type ReadKey, start } from "./start.js";
 import { HOME_LOCK, statusExit, statusLines, workerStatus } from "./status.js";
 import { delegate, retry, why } from "./triage.js";
 import { checkLine, checkProgress, type Every, type Screen, widthOf } from "./tui.js";
+import { watchSet } from "./watch-set.js";
 import {
   claimIssue,
   finishRun,
@@ -65,7 +74,9 @@ the environment wins. The Claude run never sees them, only ANTHROPIC_API_KEY or 
 The log is written to <GLOBU_HOME>/logs at the level of --log-level or GLOBU_LOG_LEVEL, info by default.
 events prints what the worker reported, read from the log in GLOBU_HOME: it needs no secrets and no worker.yaml, so
 it runs over SSH from another machine. With --until it exits 0 on a hand back, 10 on a release, 11 on a pull request
-that needs a person and 69 when the worker stopped.
+that needs a person and 69 when the worker stopped. --follow with several --issue keys follows them as one set and
+prints a line per issue at the end: it exits 0 when all are merged or closed, 12 when only merges hold the set and 10, 11 or 69
+as above.
 status reads the same home with no secrets: it exits 0 while a worker cycles and claims, 75 while one cycles but a
 limit holds it and 69 when none runs.
 hold needs no home or worker.yaml: it takes the lock files in GLOBU_LOCK_DIR, ~/.globu/locks by default.`;
@@ -307,11 +318,12 @@ export async function workerMain(
     .command("delegate <key>")
     .description("mark an issue for the worker: add the eligibility label and the repository marker")
     .option("--repo <shard>", "the shard the issue lands in, not needed when its project has one")
+    .option("--model <profile>", "the profile the run uses, set as a label that replaces another one")
     .option("--session", "use the session's home instead of the worker's")
     .option("--json", "print machine-readable JSON")
-    .action(async (key: string, options: { repo?: string; session?: boolean; json?: boolean }) => {
+    .action(async (key: string, options: { repo?: string; model?: string; session?: boolean; json?: boolean }) => {
       const deps = buildDeps(io, env, overrides, homesOf(options.session), global());
-      const result = await delegate(deps, key, options.repo);
+      const result = await delegate(deps, key, options);
       if (options.json) io.out(JSON.stringify(result, null, 2));
     });
 
@@ -418,16 +430,17 @@ export async function workerMain(
     .command("events")
     .description("print the worker's events from its log, and with --follow the new ones as they are written")
     .option("--since <seq>", "only events after this sequence number, from every day's log")
-    .option("--issue <key>", "only this issue's events, and a stop of the worker")
+    .option("--issue <keys>", "only these issues' events, keys separated by commas, and a stop of the worker")
     .option("--follow", "keep printing new events until SIGINT, SIGTERM or an event of --until")
     .option(
       "--until <types>",
-      "event types separated by commas that end the command; with --follow and --issue the default is handed-back, released, stopped, needs-human and conflict"
+      "event types separated by commas that end the command; with --follow and one --issue the default is handed-back, released, stopped, needs-human and conflict, and with several the command follows the set"
     )
     .option("--json", "print one JSON object per line")
     .action(async (options: { since?: string; issue?: string; follow?: boolean; until?: string; json?: boolean }) => {
       const follow = options.follow === true;
-      const outcomes = follow && options.issue !== undefined ? OUTCOME_TYPES : [];
+      const issues = options.issue === undefined ? undefined : parseIssues(options.issue);
+      const outcomes = follow && issues !== undefined ? OUTCOME_TYPES : [];
       let stopped = false;
       let wake = () => {};
       const stop = () => {
@@ -444,22 +457,26 @@ export async function workerMain(
             resolve();
           };
         });
-      exitCode = await watchEvents(
-        {
-          logs: path.join(ownHomes(env).home, "logs"),
-          now: overrides.now ?? (() => new Date()),
-          out: io.out,
-          wait: overrides.wait ?? sleep,
-          stopped: () => stopped
-        },
-        {
-          since: options.since === undefined ? undefined : parseSince(options.since),
-          issue: options.issue,
-          follow,
-          until: options.until === undefined ? outcomes : parseTypes(options.until),
-          json: options.json === true
-        }
-      );
+      const deps = {
+        logs: path.join(ownHomes(env).home, "logs"),
+        now: overrides.now ?? (() => new Date()),
+        out: io.out,
+        wait: overrides.wait ?? sleep,
+        stopped: () => stopped
+      };
+      const since = options.since === undefined ? undefined : parseSince(options.since);
+      const json = options.json === true;
+      if (follow && issues !== undefined && issues.length > 1 && options.until === undefined) {
+        exitCode = await watchSet(deps, { since, issues, json });
+        return;
+      }
+      exitCode = await watchEvents(deps, {
+        since,
+        issues,
+        follow,
+        until: options.until === undefined ? outcomes : parseTypes(options.until),
+        json
+      });
     });
 
   program
