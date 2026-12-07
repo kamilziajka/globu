@@ -515,10 +515,12 @@ export function withSecretsFile(
 export const CLAUDE_SECRET_VARIABLES = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 export function secretValues(env: NodeJS.ProcessEnv): string[] {
-  return [...SECRET_VARIABLES, ...CLAUDE_SECRET_VARIABLES].flatMap((name) => {
+  const values = [...SECRET_VARIABLES, ...CLAUDE_SECRET_VARIABLES].flatMap((name) => {
     const value = env[name];
     return value ? [value] : [];
   });
+  const { GLOBU_GIT_TOKEN: token, GLOBU_GIT_USER: user } = env;
+  return token && user ? [...values, Buffer.from(`${user}:${token}`).toString("base64")] : values;
 }
 
 export function readSecrets(env: NodeJS.ProcessEnv): Secrets {

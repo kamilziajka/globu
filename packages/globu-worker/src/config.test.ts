@@ -524,6 +524,15 @@ describe("secretValues", () => {
   it("collects the values of every secret variable that is set", () => {
     expect(secretValues({ JIRA_API_TOKEN: "t", GH_TOKEN: "", ANTHROPIC_API_KEY: "k", HOME: "/h" })).toEqual(["t", "k"]);
   });
+
+  it("adds the basic auth form of the git token for the git user", () => {
+    expect(secretValues({ GLOBU_GIT_TOKEN: "tok", GLOBU_GIT_USER: "oauth2" })).toEqual([
+      "tok",
+      "oauth2",
+      Buffer.from("oauth2:tok").toString("base64")
+    ]);
+    expect(secretValues({ GLOBU_GIT_USER: "oauth2" })).toEqual(["oauth2"]);
+  });
 });
 
 describe("readSecrets", () => {

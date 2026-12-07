@@ -71,7 +71,7 @@ async function githubProbe(deps: WorkerDeps): Promise<Found> {
     const repo = shard.source.repo;
     if (repo === null) throw new Error(`shard "${shard.id}" has no repository URL, the worker cannot push to it`);
     const remote = await deps.run("git", ["ls-remote", "--heads", repo], {
-      env: { ...deps.env, ...gitAuthEnv(repo, { token }) }
+      env: { ...deps.env, ...gitAuthEnv(repo, { token }, deps.env) }
     });
     if (remote.code !== 0) throw new Error(scrub(`cannot read ${repo} with GH_TOKEN: ${remote.stderr.trim()}`));
   }

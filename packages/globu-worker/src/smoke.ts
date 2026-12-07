@@ -61,7 +61,7 @@ async function smokeShard(deps: WorkerDeps, { project, id }: SmokeTarget, held: 
   const branch = `${settings.git.branchPrefix}smoke-${stamp}`;
   const record = newRun(`smoke-${id}`, deps.now(), { jira: "smoke test", github: null });
   const ghEnv = { ...deps.env, GH_TOKEN: token };
-  const gitEnv = { ...deps.env, ...gitAuthEnv(shard.source.repo, { token }) };
+  const gitEnv = { ...deps.env, ...gitAuthEnv(shard.source.repo, { token }, deps.env) };
   const deleteBranch = ["push", "--quiet", "origin", "--delete", branch];
   const worktree = addWorktree(shard, path.join(dir, "tree"), branch);
   let url: string | null = null;
