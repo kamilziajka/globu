@@ -210,14 +210,14 @@ describe("checkAccess", () => {
     const drifting = (await off(-300)).clock as Check;
     expect(drifting.ok).toBe(true);
     expect(formatCheck(drifting)).toBe(
-      "warn  clock: the machine's clock is 5 minutes behind Jira's, which shifts the reset time of the subscription limit, the age of claim marks and the age of a branch against the run's start"
+      "warn  clock: the machine's clock is 5 minutes behind Jira's, which shifts the reset time of the subscription limit and the age of a branch against the run's start"
     );
     expect(checksLine([drifting])).toBe("! clock 5 minutes behind");
 
     const hour = await off(-3600);
     expect(hour.clock?.ok).toBe(false);
     expect(formatCheck(hour.clock as Check)).toBe(
-      "FAIL  clock: the machine's clock is 60 minutes behind Jira's, which shifts the reset time of the subscription limit, the age of claim marks and the age of a branch against the run's start, set the clock or its time source"
+      "FAIL  clock: the machine's clock is 60 minutes behind Jira's, which shifts the reset time of the subscription limit and the age of a branch against the run's start, set the clock or its time source"
     );
 
     expect((await off(90)).clock?.detail).toContain("90 seconds ahead of Jira's");

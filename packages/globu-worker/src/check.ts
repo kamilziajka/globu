@@ -54,7 +54,7 @@ export function formatCheck(check: Check): string {
 const CLOCK_WARN_MS = 60_000;
 const CLOCK_FAIL_MS = 600_000;
 const CLOCK_DISTURBS =
-  "which shifts the reset time of the subscription limit, the age of claim marks and the age of a branch against the run's start";
+  "which shifts the reset time of the subscription limit and the age of a branch against the run's start";
 
 function skewText(skewMs: number): string {
   const seconds = Math.round(Math.abs(skewMs) / 1000);
