@@ -580,7 +580,7 @@ export async function openPullRequest(
       ["pr", "list", "--head", worktree.branch, "--state", "open", "--json", "number", "--jq", "length"],
       { cwd: worktree.tree, env: { ...deps.env, GH_TOKEN: token } }
     );
-    const open = listed.code === 0 && Number(listed.stdout.trim()) > 0;
+    const open = listed.code !== 0 || Number(listed.stdout.trim()) > 0;
     throw new BranchTaken(worktree.branch, remoteCommitted(worktree, auth), open);
   }
   worktree.pushed = true;

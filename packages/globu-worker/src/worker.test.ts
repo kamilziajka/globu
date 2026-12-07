@@ -242,6 +242,7 @@ type Script = {
   commit?: boolean;
   raced?: boolean | "stale";
   branchOpen?: boolean;
+  listFails?: boolean;
   companionCommit?: boolean;
   handback?: boolean | string;
   stream?: string;
@@ -317,6 +318,7 @@ function fakeRunner(script: Script, calls: Calls): Runner {
         return { code: script.ghLoginFails ? 1 : 0, stdout: "octocat\n", stderr: "", timedOut: false };
       }
       if (args[0] === "pr" && args[1] === "list") {
+        if (script.listFails) return { code: 1, stdout: "", stderr: "HTTP 403\n", timedOut: false };
         return { code: 0, stdout: script.branchOpen ? "1\n" : "0\n", stderr: "", timedOut: false };
       }
       if (script.labelFails && (args[0] === "label" || args[1] === "edit")) {
@@ -1862,6 +1864,18 @@ describe("once", () => {
     expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
     expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
     expect(jira.comments["MR-7"].join("\n")).not.toContain("Released by the Globu worker");
+  });
+
+  it("leaves the issue alone when the pull requests of the older branch cannot be listed", async () => {
+    const world = setup();
+    const { jira, record } = await runWith(world, [issue("MR-7")], {
+      raced: "stale",
+      listFails: true,
+      commit: true,
+      handback: true
+    });
+    expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+    expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
   });
 
   it("reconciles runs left behind by a restart", async () => {
