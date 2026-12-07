@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { Readable } from "node:stream";
 import spawn from "cross-spawn";
+import { scrub } from "./logger.js";
 
 export type RunOptions = { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; stdoutFile?: string };
 export type RunResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean; startError?: string };
@@ -59,7 +60,9 @@ export async function runOrThrow(run: Runner, command: string, args: string[], o
   if (result.code !== 0) {
     const machine = machineFailure(command, result);
     if (machine !== null) throw new MachineProblem(machine);
-    throw new Error(`${command} ${args.join(" ")} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+    throw new Error(
+      scrub(`${command} ${args.join(" ")} failed: ${result.stderr.trim() || `exit code ${result.code}`}`)
+    );
   }
   return result.stdout.trim();
 }

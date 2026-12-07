@@ -29,17 +29,24 @@ function envCredentials(base: string): GitCredentials | null {
   return githubToken !== null && base.toLowerCase() === GITHUB ? { token: githubToken } : null;
 }
 
-export function gitAuthArgs(repo: string | null, given?: GitCredentials): string[] {
-  if (repo === null) return [];
+export type GitEnv = Record<string, string>;
+
+export function gitAuthEnv(repo: string | null, given?: GitCredentials): GitEnv {
+  if (repo === null) return {};
   const target = httpTarget(repo);
-  if (target === null) return [];
+  if (target === null) return {};
   const credentials = given ?? envCredentials(target.base);
-  if (credentials === null) return [];
+  if (credentials === null) return {};
   const user = credentials.user || "x-access-token";
   const header = `Authorization: Basic ${Buffer.from(`${user}:${credentials.token}`).toString("base64")}`;
-  return [
-    "-c",
-    `http.${target.base}.extraheader=${header}`,
-    ...target.sshPrefixes.flatMap((prefix) => ["-c", `url.${target.base}.insteadOf=${prefix}`])
+  const entries: [string, string][] = [
+    [`http.${target.base}.extraheader`, header],
+    ...target.sshPrefixes.map((prefix): [string, string] => [`url.${target.base}.insteadOf`, prefix])
   ];
+  const env: GitEnv = { GIT_CONFIG_COUNT: String(entries.length) };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return env;
 }

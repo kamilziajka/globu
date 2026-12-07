@@ -13,9 +13,11 @@ import {
   loggedRunner,
   parseLevel,
   redact,
+  scrub,
   setLogger,
   silentLogger,
-  tail
+  tail,
+  useSecrets
 } from "./logger.js";
 
 const DAY = new Date("2026-11-13T09:30:00.000Z");
@@ -58,6 +60,23 @@ describe("logger", () => {
     expect(result).not.toContain('pa\\"ss1');
     expect(result).toContain('"short":"abc"');
     expect(JSON.parse(result).args[1]).toBe("http.https://github.com/.extraheader=[redacted]");
+  });
+
+  it("redacts any Authorization header, the basic auth form of a secret and the secrets made known to scrub", () => {
+    const basic = Buffer.from("x-access-token:ghp_abc123").toString("base64");
+    const text = `remote: Authorization: Bearer xyz.789 refused\nsent ${basic}\nauthorization: token q-1 and ghp_abc123`;
+    expect(redact(text, [])).toBe(
+      `remote: Authorization: Bearer [redacted] refused\nsent ${basic}\nauthorization: token [redacted] and ghp_abc123`
+    );
+    expect(scrub(text)).not.toContain("xyz.789");
+    useSecrets(["ghp_abc123"]);
+    try {
+      expect(scrub(text)).toBe(
+        "remote: Authorization: Bearer [redacted] refused\nsent [redacted]\nauthorization: token [redacted] and [redacted]"
+      );
+    } finally {
+      useSecrets([]);
+    }
   });
 
   it("keeps the last lines of a text", () => {

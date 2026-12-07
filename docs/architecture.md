@@ -2,7 +2,7 @@
 type: "Architecture"
 title: "Globu architecture"
 description: "The plugin and CLI in this repo, their two halves and how Globu's registry, probe, drivers and Claude Code integration fit together."
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T17:10:15Z }
 ---
 
 # Globu architecture
@@ -82,7 +82,7 @@ The rule that separates them: anything true on every machine goes in the manifes
 | Clone | shallow | full |
 | `globu sync` | fast-forward pull | fetch only, never resets or switches branch |
 
-With `GLOBU_GIT_TOKEN` set, the clone and the pull go over https with the token sent as a header scoped to the repo's host, and an ssh URL is rewritten to https for that git call only. The manifest and the clone's origin keep the URL as written. The fetch of an editable clone uses whatever credentials that clone already has.
+With `GLOBU_GIT_TOKEN` set, the clone and the pull go over https with the token sent as a header scoped to the repo's host, passed to git in its environment (`GIT_CONFIG_COUNT`) rather than as `-c` arguments, and an ssh URL is rewritten to https for that git call only. The manifest and the clone's origin keep the URL as written. The fetch of an editable clone uses whatever credentials that clone already has.
 
 A shard's effective mode is the stricter of two settings: the manifest's optional `access: read` cap and the local `mode` in state. The local mode has three values:
 
