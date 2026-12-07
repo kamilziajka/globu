@@ -1,6 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-07
+* [globu-worker](./worker.md#profiles): named profiles of `claude` keys under `defaults.profiles` and a project's `worker.profiles`, picked by a `model:<name>` label on the issue (prefix in `jira.profile.labelPrefix`). A profile is a fifth layer of the resolution, above the shard entry. `fable`, `opus`, `sonnet` and `haiku` ship as built-in profiles that set only the model. An unknown name or two such labels release the issue. A repair uses the profile of the run that opened the pull request. `delegate --model`, a `model` line in `why`, the model in a dry run and a `profiles` check.
 * [globu-worker](./worker.md#status): `globu-worker status [--json]` says whether a command that cycles holds `worker.lock`, with its command, pid, host and start time, the projects the home serves, the last cycle and what holds the worker from claiming: the day cap until midnight UTC, the subscription limit until its window resets or the open pull request cap of its last cycle, and the last stop when none runs. It exits 0, 75 or 69, reads only the home and needs no secrets. The [`issue-supervise`](./skills.md#issue-supervise) skill runs it before it delegates.
 
 ## 2026-12-04
