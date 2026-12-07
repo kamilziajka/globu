@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Plugin skills"
-description: "The nine skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:24:53Z }
+description: "The ten skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:37:39Z }
 ---
 
 # Plugin skills
 
-The `globu` plugin ships nine skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and six are about Jira issues. The knowledge skills and the two issue checks call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills and `issue-supervise` call the `globu-worker` binary, which has to be on the PATH or named by the user.
+The `globu` plugin ships ten skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and seven are about Jira issues. The knowledge skills, the two issue checks and `issue-plan` call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills, `issue-plan` and `issue-supervise` call the `globu-worker` binary, which has to be on the PATH or named by the user.
 
 | Skill | One line |
 |---|---|
@@ -16,6 +16,7 @@ The `globu` plugin ships nine skills. Each is a `SKILL.md` under `plugins/globu/
 | `update-knowledge` | Write what a session learned to the right base or shard |
 | `issue-check` | Check that every reference in a Jira issue resolves to a real file |
 | `issue-fix` | Run that check and correct the broken references in the issue |
+| `issue-plan` | Turn an agreed plan into checked issues with markers and blocking links, filed on a yes, and offer to delegate them |
 | `issue-deliver` | Implement an issue from a brief in a prepared worktree and write a handback |
 | `issue-work` | Take one issue in this session: claim, implement with the person watching, hand back on a yes |
 | `issue-watch` | Watch the manifest's projects from this session: poll, claim up to the cap, one subagent per issue, finish each |
@@ -50,6 +51,14 @@ It reads the issue with the Atlassian MCP server, finds the target repo, extract
 Runs the `issue-check` analysis and then repairs what it can, in the issue. Claude picks it when the user asks to fix, repair or correct an issue's references or links, or to make an issue agent-ready.
 
 A reference that moved is replaced with the path that is on the default branch, from the rename candidate when there is one, otherwise from a choice the user makes among the candidates or a search across every registered shard. A file that exists only in a worktree or is unpushed is reported as the doc's problem, not the issue's. It shows the exact edit as a table and writes the description back with the Atlassian MCP server only after the user says yes, in HTML so formatting and media survive, and then checks the issue again. Comments are never edited; broken refs in them become one proposed comment. It never changes the issue's status and never edits or pushes a shard. On an issue whose status category is Done it asks before proposing anything.
+
+## issue-plan
+
+Turns a plan the user and the session agreed on into Jira issues that a [globu-worker](./worker.md) delivers in order. Claude picks it when the user asks to turn a plan into issues, to create the issues for a plan, or to plan and delegate work. Building the plan stays with the session and the user; epics, sprints, estimates and assignees are left out.
+
+It finds the plan's project in the manifest, which must have a Jira key, and reads the project's own issue format from the target repository's instructions and knowledge bases, the same places a run reads for its [follow-ups](./worker.md#follow-up-issues). It drafts one issue per piece that can be delivered and merged on its own, in one shard: a summary, a description in that format with acceptance criteria, references as `<shard-id>/<path>` or paths in the target shard, the shard of the repository marker and the earlier issues it is blocked by. The description carries the specification only, no instruction to the delivering agent. Every reference is checked with `globu resolve` before anything is shown, and one that fails is fixed or dropped. It shows the set as a table with the order, the dependencies and the reference results and writes nothing to Jira until the user says yes; a no files nothing.
+
+On a yes it writes the plan to a JSON file and runs `globu-worker file <plan> --session`, which creates the issues with their markers and links them with the project's blocking link type, then runs the `issue-check` analysis on each filed key. It offers to mark them for the worker with `globu-worker delegate`, in order, and, when `supervise.yaml` is set up, to watch them with `issue-supervise`. The worker then claims the first issue and lists the others as waiting on their blockers. Filing goes through the worker binary rather than the Atlassian MCP server so that the skill needs no Jira tool of its own and the issues get the same markers and links the worker reads.
 
 ## issue-deliver
 

@@ -33,7 +33,7 @@ One repo with its own base, and a second repo that uses it. The slash commands r
 
 ## Check it works
 
-- **The plugin.** In a new session, the nine `/globu:` skills are offered when you type `/globu`.
+- **The plugin.** In a new session, the ten `/globu:` skills are offered when you type `/globu`.
 - **A base.** After step 1, `wiki/index.md` and `wiki/log.md` exist and `globu base validate` prints `OK    wiki`.
 - **A shard.** After step 3, `globu list` shows the repo with its routing text, and `globu index`, run in another repo, prints the shard index that the next session there starts with. Nothing is printed while no shard is registered.
 - **The registry.** `globu doctor` prints one line per problem, such as a missing clone, a missing entry file or missing routing text, and exits 1 when one of them is an error.
