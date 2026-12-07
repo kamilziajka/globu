@@ -192,6 +192,8 @@ describe("why", () => {
       shard: "backend",
       target: "backend",
       deliverable: true,
+      profile: null,
+      model: "Claude Code's default model",
       assignee: null,
       waiting: [],
       holds: [],
@@ -206,6 +208,7 @@ describe("why", () => {
         "MR-1\tChange MR-1",
         "jql\tmatches jira.jql",
         "marker\tbackend",
+        "model\tClaude Code's default model",
         "assignee\tnone",
         "blockers\tnone open",
         "limits\tnone hold it",
@@ -460,6 +463,27 @@ describe("why and delegate with projects", () => {
     expect((await why(worker, "SB-1")).reasons).toEqual([]);
   });
 
+  it("names the profile and the model a run would get, or what is wrong with the profile label", async () => {
+    const { root, config } = setup();
+    config.defaults.claude = { model: "claude-base" };
+    const jira = fakeJira([
+      issue("MR-1", { labels: ["model:opus"] }),
+      issue("MR-2", { labels: ["model:opus", "model:fable"] }),
+      issue("MR-3", { labels: [] })
+    ]);
+    const { worker, io } = deps(root, config, jira);
+    expect(await why(worker, "MR-1")).toMatchObject({
+      profile: "opus",
+      model: "claude-opus-5-5 from the profile opus"
+    });
+    expect(io.stdout).toContain("model\tclaude-opus-5-5 from the profile opus\n");
+    expect(await why(worker, "MR-2")).toMatchObject({
+      profile: null,
+      model: "the issue has 2 profile labels, model:opus and model:fable: the profiles are fable, opus, sonnet, haiku"
+    });
+    expect(await why(worker, "MR-3")).toMatchObject({ profile: null, model: "claude-base" });
+  });
+
   it("checks only the issue's project in a session", async () => {
     const { root, config } = setupProjects();
     const jira = fakeJira([issue("SB-1", { labels: ["agent-eligible"] }), issue("ZZ-1")]);
@@ -478,7 +502,7 @@ describe("why and delegate with projects", () => {
     const { root, config } = setupProjects();
     const jira = fakeJira([issue("SB-1", { labels: [] }), issue("MR-1", { labels: [] }), issue("ZZ-1")]);
     const { worker, io } = deps(root, config, jira);
-    expect(await delegate(worker, "SB-1", undefined, async () => {})).toEqual({
+    expect(await delegate(worker, "SB-1", {}, async () => {})).toEqual({
       key: "SB-1",
       shard: "frontend",
       matches: true
@@ -487,13 +511,13 @@ describe("why and delegate with projects", () => {
     expect(io.stdout).toBe(
       "SB-1\tneeds no repository marker, its project has one shard\nSB-1\tdelegated to frontend, matches the worker's search\n"
     );
-    await expect(delegate(worker, "MR-1", undefined)).rejects.toThrow(
+    await expect(delegate(worker, "MR-1", {})).rejects.toThrow(
       "no repository marker, and project mercastra has 2 shards a run can land in: backend, frontend, pass --repo <shard>"
     );
-    await expect(delegate(worker, "MR-1", "ghost")).rejects.toThrow(
+    await expect(delegate(worker, "MR-1", { repo: "ghost" })).rejects.toThrow(
       'the repository marker names "ghost", which is not in project mercastra'
     );
-    await expect(delegate(worker, "ZZ-1", "backend")).rejects.toThrow(
+    await expect(delegate(worker, "ZZ-1", { repo: "backend" })).rejects.toThrow(
       "no project this worker serves has the Jira key ZZ"
     );
   });
@@ -537,10 +561,33 @@ describe("delegate", () => {
     const { root, config } = setup();
     const jira = fakeJira([issue("MR-1", { labels: ["repo:frontend", "ux"] })]);
     const { worker, io } = deps(root, config, jira);
-    expect(await delegate(worker, "MR-1", "backend")).toEqual({ key: "MR-1", shard: "backend", matches: true });
+    expect(await delegate(worker, "MR-1", { repo: "backend" })).toEqual({
+      key: "MR-1",
+      shard: "backend",
+      matches: true
+    });
     expect(jira.edits).toEqual(["MR-1 -repo:frontend", "MR-1 +repo:backend", "MR-1 +agent-eligible"]);
     expect(jira.store.get("MR-1")?.labels).toEqual(["ux", "repo:backend", "agent-eligible"]);
     expect(io.stdout).toBe("MR-1\tdelegated to backend, matches jira.jql\n");
+  });
+
+  it("sets the profile label, replacing another one, and refuses a name no profile has", async () => {
+    const { root, config } = setup();
+    config.defaults.profiles = { foobar: { model: "claude-foo", maxBudgetUsd: 12 } };
+    const jira = fakeJira([issue("MR-1", { labels: ["model:opus", "model:haiku", "ux"] })]);
+    const { worker, io } = deps(root, config, jira);
+    await delegate(worker, "MR-1", { repo: "backend", model: "fable" });
+    expect(jira.edits).toEqual([
+      "MR-1 +repo:backend",
+      "MR-1 -model:opus",
+      "MR-1 -model:haiku",
+      "MR-1 +model:fable",
+      "MR-1 +agent-eligible"
+    ]);
+    expect(io.stdout).toBe("MR-1\tdelegated to backend with the profile fable, matches jira.jql\n");
+    await expect(delegate(worker, "MR-1", { repo: "backend", model: "huge" })).rejects.toThrow(
+      "no profile is named huge, the profiles are fable, opus, sonnet, haiku, foobar"
+    );
   });
 
   it("pauses for real between searches when no wait is given", async () => {
@@ -552,7 +599,7 @@ describe("delegate", () => {
     const { worker } = deps(root, config, jira);
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
-      const pending = delegate(worker, "MR-1", "backend");
+      const pending = delegate(worker, "MR-1", { repo: "backend" });
       await vi.advanceTimersByTimeAsync(5000);
       expect((await pending).matches).toBe(true);
     } finally {
@@ -567,7 +614,7 @@ describe("delegate", () => {
     let calls = 0;
     jira.search = async (jql, max) => (++calls < 3 ? [] : await search(jql, max));
     const { worker, io } = deps(root, config, jira);
-    expect((await delegate(worker, "MR-1", "backend", async () => {})).matches).toBe(true);
+    expect((await delegate(worker, "MR-1", { repo: "backend" }, async () => {})).matches).toBe(true);
     expect(calls).toBe(3);
     expect(io.stderr).toBe("MR-1: waiting up to 30 s for Jira's search to see the labels\n");
   });
@@ -579,7 +626,7 @@ describe("delegate", () => {
     const jira = fakeJira([issue("MR-1", { labels: ["agent-blocked"] })]);
     const { worker, io } = deps(root, config, jira);
     const waited: number[] = [];
-    const result = await delegate(worker, "MR-1", "frontend", async (ms) => void waited.push(ms));
+    const result = await delegate(worker, "MR-1", { repo: "frontend" }, async (ms) => void waited.push(ms));
     expect(result.matches).toBe(false);
     expect(waited).toEqual([5000, 5000, 5000, 5000, 5000, 5000]);
     expect(jira.searches).toHaveLength(7);
@@ -588,7 +635,7 @@ describe("delegate", () => {
     expect(io.stdout).toBe(
       "MR-1\tdelegated to frontend, does not match jira.jql after 30 s, `globu-worker why MR-1` says why\n"
     );
-    await expect(delegate(worker, "MR-1", "notes")).rejects.toThrow(
+    await expect(delegate(worker, "MR-1", { repo: "notes" })).rejects.toThrow(
       '"notes" is not a deliverable shard, the worker delivers to backend, frontend'
     );
   });

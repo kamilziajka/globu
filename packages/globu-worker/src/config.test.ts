@@ -11,6 +11,8 @@ import {
   ownHomes,
   parseDuration,
   parseSecretsFile,
+  profileOf,
+  profilesFor,
   projectFor,
   projectOf,
   readSecrets,
@@ -63,6 +65,7 @@ describe("loadWorkerConfig for a version 1 file", () => {
         eligibleLabel: "agent-eligible",
         blockedLabel: "agent-blocked",
         blockingLinks: ["Blocks"],
+        profile: { labelPrefix: "model:" },
         repository: { labelPrefix: "repo:" }
       },
       order: "created ASC",
@@ -377,6 +380,48 @@ describe("loadWorkerConfig for a version 2 file", () => {
       max: 10
     });
     expect(defaultClaude(config)).toMatchObject({ model: "claude-sonnet-5-5", maxTurns: 40, skill: "issue-deliver" });
+  });
+
+  it("puts a profile above the shard entry, key by key, with the built-in names under the configured ones", () => {
+    const text = V2.replace(
+      "defaults:\n",
+      "defaults:\n  profiles: { powerful: { model: claude-fable-5-2, maxBudgetUsd: 12 }, opus: { model: claude-opus-own } }\n"
+    ).replace(
+      "site: https://acme.atlassian.net\n",
+      'site: https://acme.atlassian.net\n  profile: { labelPrefix: "tier:" }\n'
+    );
+    const config = v2(text, {
+      ...PROJECTS,
+      sandbox: { ...PROJECTS.sandbox, worker: { ...PROJECTS.sandbox.worker, profiles: { cheap: { maxTurns: 10 } } } }
+    });
+    const [klayboy, sandbox] = config.projects;
+    expect(config.jira.profile).toEqual({ labelPrefix: "tier:" });
+    expect(v2(V2).jira.profile).toEqual({ labelPrefix: "model:" });
+    expect(settingsFor(config, klayboy, "klayboy-website", "powerful").claude).toMatchObject({
+      model: "claude-fable-5-2",
+      maxTurns: 40,
+      maxBudgetUsd: 12
+    });
+    expect(settingsFor(config, klayboy, "klayboy-website", "ghost")).toEqual(
+      settingsFor(config, klayboy, "klayboy-website")
+    );
+    expect(settingsFor(config, klayboy, undefined, null)).toEqual(settingsFor(config, klayboy));
+    expect(Object.keys(profilesFor(config, klayboy))).toEqual(["fable", "opus", "sonnet", "haiku", "powerful"]);
+    expect(profilesFor(config, klayboy).opus).toEqual({ model: "claude-opus-own" });
+    expect(Object.keys(profilesFor(config, sandbox))).toContain("cheap");
+    expect(settingsFor(config, sandbox, undefined, "cheap").claude).toMatchObject({
+      model: "claude-sonnet-5-5",
+      maxTurns: 10
+    });
+    expect(profileOf(config, sandbox, ["tier:cheap", "ux"])).toEqual({ name: "cheap", problem: null });
+    expect(profileOf(config, sandbox, ["model:cheap"])).toEqual({ name: null, problem: null });
+    expect(profileOf(config, klayboy, ["tier:cheap"])).toEqual({
+      name: null,
+      problem: "the label tier:cheap names no profile: the profiles are fable, opus, sonnet, haiku, powerful"
+    });
+    expect(() => v2(V2.replace("defaults:\n", 'defaults:\n  profiles: { "two words": { model: x } }\n'))).toThrow(
+      "defaults.profiles.two words: Invalid key in record"
+    );
   });
 
   it("takes the status of a partial merge from the defaults or the project", () => {
