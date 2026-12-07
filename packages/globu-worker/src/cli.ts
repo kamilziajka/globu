@@ -32,7 +32,7 @@ import { hold, POLL_MS } from "./hold.js";
 import { jiraClient } from "./jira.js";
 import { LAUNCHER_COMMAND, launcherMain } from "./launcher.js";
 import { exclusiveHold, type Hold, withLockPid } from "./lock.js";
-import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } from "./logger.js";
+import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger, useSecrets } from "./logger.js";
 import { fileIssues } from "./plan.js";
 import { smokeNames, smokeTest } from "./smoke.js";
 import { narrating, parseMode, type ReadKey, start } from "./start.js";
@@ -97,8 +97,10 @@ function buildDeps(io: Io, given: NodeJS.ProcessEnv, overrides: Overrides, homes
   }
   const now = overrides.now ?? (() => new Date());
   const level = parseLevel(global.logLevel ?? env.GLOBU_LOG_LEVEL ?? "info");
-  const logger = fileLogger({ dir: path.join(homes.home, "logs"), level, secrets: secretValues(env), now });
+  const secretList = secretValues(env);
+  const logger = fileLogger({ dir: path.join(homes.home, "logs"), level, secrets: secretList, now });
   setLogger(logger);
+  useSecrets(secretList);
   setSequence(fileSequence(homes.home));
   for (const warning of loaded.warnings) {
     logger.warn(warning);

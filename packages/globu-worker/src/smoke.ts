@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { gitAuthArgs, resolveAll } from "../../globu-core/src/index.js";
+import { gitAuthEnv, resolveAll } from "../../globu-core/src/index.js";
 import { attempt, type Check } from "./check.js";
 import { type ServedProject, scrubbedEnv, settingsFor } from "./config.js";
 import { runOrThrow } from "./exec.js";
@@ -61,6 +61,7 @@ async function smokeShard(deps: WorkerDeps, { project, id }: SmokeTarget, held: 
   const branch = `${settings.git.branchPrefix}smoke-${stamp}`;
   const record = newRun(`smoke-${id}`, deps.now(), { jira: "smoke test", github: null });
   const ghEnv = { ...deps.env, GH_TOKEN: token };
+  const gitEnv = { ...deps.env, ...gitAuthEnv(shard.source.repo, { token }) };
   const deleteBranch = ["push", "--quiet", "origin", "--delete", branch];
   const worktree = addWorktree(shard, path.join(dir, "tree"), branch);
   let url: string | null = null;
@@ -94,20 +95,14 @@ async function smokeShard(deps: WorkerDeps, { project, id }: SmokeTarget, held: 
       env: ghEnv
     });
     closed = true;
-    await runOrThrow(deps.run, "git", [...gitAuthArgs(shard.source.repo, { token }), ...deleteBranch], {
-      cwd: worktree.tree,
-      env: deps.env
-    });
+    await runOrThrow(deps.run, "git", deleteBranch, { cwd: worktree.tree, env: gitEnv });
     worktree.pushed = false;
     const setup = (settings.setup[id] ?? []).length;
     return `${setup} setup commands, a commit as ${author}, ${url} opened as a draft, closed and its branch deleted`;
   } finally {
     if (url !== null && !closed) await deps.run("gh", ["pr", "close", url], { cwd: worktree.tree, env: ghEnv });
     if (worktree.pushed) {
-      await deps.run("git", [...gitAuthArgs(shard.source.repo, { token }), ...deleteBranch], {
-        cwd: worktree.tree,
-        env: deps.env
-      });
+      await deps.run("git", deleteBranch, { cwd: worktree.tree, env: gitEnv });
       worktree.pushed = false;
     }
     cleanup([worktree]);

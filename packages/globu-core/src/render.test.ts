@@ -1,8 +1,11 @@
+import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { addWorktree, initRepo, tempDir } from "../../testing/index.js";
+import { saveManifest } from "./manifest.js";
+import { globuHome } from "./paths.js";
 import type { ResolvedShard } from "./registry.js";
-import { renderIndex } from "./render.js";
+import { renderIndex, renderSessionIndex } from "./render.js";
 
 const PRODUCT = path.resolve("/shards/product");
 const HANDBOOK = path.resolve("/shards/handbook");
@@ -116,5 +119,48 @@ describe("renderIndex", () => {
     );
     expect(text).toContain("Not available locally (run `globu sync`): a, b");
     expect(text).not.toContain("## Formats");
+  });
+});
+
+describe("renderSessionIndex", () => {
+  function setup(project: Record<string, unknown>, file: string | null): void {
+    saveManifest({
+      version: 1,
+      shards: [],
+      contexts: {},
+      imports: [],
+      projects: { work: { shards: ["*"], ...project } }
+    });
+    if (file !== null) fs.writeFileSync(path.join(globuHome(), file), "command: globu-worker\n");
+  }
+
+  it("names the worker path when the project has a Jira key and a supervise target", () => {
+    setup({ jira: "WORK" }, "supervise.yaml");
+    const text = renderSessionIndex([shard({})], "work", "/elsewhere");
+    expect(text).toContain(renderIndex([shard({})], "work", "/elsewhere"));
+    const note = text.slice(text.indexOf("## Delivery"));
+    expect(note).toContain("Project work tracks its work in Jira as WORK");
+    expect(note).toContain("`globu:issue-plan`, then hand them to the worker with `globu:issue-supervise`");
+    expect(note.split("\n")).toHaveLength(2);
+    expect(note.length).toBeLessThan(500);
+  });
+
+  it("points at issue-work in a worker home", () => {
+    setup({ jira: "WORK" }, "worker.yaml");
+    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).toContain(
+      "then deliver each one with `globu:issue-work`"
+    );
+  });
+
+  it("leaves the note out without a target, a Jira key, a project or shards, or when turned off", () => {
+    setup({ jira: "WORK" }, null);
+    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).not.toContain("## Delivery");
+    setup({}, "supervise.yaml");
+    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).not.toContain("## Delivery");
+    expect(renderSessionIndex([shard({})], "other", "/elsewhere")).not.toContain("## Delivery");
+    expect(renderSessionIndex([shard({})], null, "/elsewhere")).not.toContain("## Delivery");
+    setup({ jira: "WORK", deliveryHint: false }, "supervise.yaml");
+    expect(renderSessionIndex([shard({})], "work", "/elsewhere")).not.toContain("## Delivery");
+    expect(renderSessionIndex([], "work", "/elsewhere")).toBe("");
   });
 });

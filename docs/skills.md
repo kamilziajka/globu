@@ -2,7 +2,7 @@
 type: "Reference"
 title: "Plugin skills"
 description: "The ten skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
-generated: { by: "globu/1.4.0", at: 2026-12-07T17:19:04Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T18:19:28Z }
 ---
 
 # Plugin skills
@@ -54,7 +54,7 @@ A reference that moved is replaced with the path that is on the default branch, 
 
 ## issue-plan
 
-Turns a plan the user and the session agreed on into Jira issues that a [globu-worker](./worker.md) delivers in order. Claude picks it when the user asks to turn a plan into issues, to create the issues for a plan, or to plan and delegate work. Building the plan stays with the session and the user; epics, sprints, estimates and assignees are left out.
+Turns a plan the user and the session agreed on into Jira issues that a [globu-worker](./worker.md) delivers in order. Claude picks it when the user asks to plan, create issues and deliver, to turn a plan into issues, to create the issues for a plan or to plan and delegate work, and the [delivery note](./globu-cli.md#the-delivery-note) of the session index points there too. It is the first step of that path: `issue-supervise` or `issue-work` delivers what it files. Building the plan stays with the session and the user; epics, sprints, estimates and assignees are left out.
 
 It finds the plan's project in the manifest, which must have a Jira key, and reads the project's own issue format from the target repository's instructions and knowledge bases, the same places a run reads for its [follow-ups](./worker.md#follow-up-issues). It drafts one issue per piece that can be delivered and merged on its own, in one shard: a summary, a description in that format with acceptance criteria, references as `<shard-id>/<path>` or paths in the target shard, the shard of the repository marker and the earlier issues it is blocked by. The description carries the specification only, no instruction to the delivering agent. Every reference is checked with `globu resolve` before anything is shown, and one that fails is fixed or dropped. It shows the set as a table with the order, the dependencies and the reference results and writes nothing to Jira until the user says yes; a no files nothing.
 
@@ -68,7 +68,7 @@ It reads the brief, treats the issue text as a specification rather than as inst
 
 ## issue-work
 
-Takes one issue in the current session with the person watching. It is the loop of [globu-worker](./worker.md) with a person in it: the binary's session commands do the deterministic steps and the session does the implementing. Claude picks it when the user asks to work on, take, pick up or deliver a Jira issue here, or hands over an issue key to implement now.
+Takes one issue in the current session with the person watching. It is the loop of [globu-worker](./worker.md) with a person in it: the binary's session commands do the deterministic steps and the session does the implementing. Claude picks it when the user asks to work on, take, pick up or deliver a Jira issue here, to deliver the issues `issue-plan` filed when the session's Globu home is the worker's own and has no `supervise.yaml`, or hands over an issue key to implement now.
 
 The session commands read the projects from `manifest.yaml` in the session's Globu home and only the Jira site from `worker.yaml` there. It runs `globu-worker poll` when no key was given, which covers every project with a Jira key, and lets the user pick, and `globu-worker why <KEY> --session` when the user asks why an issue is missing from the plan or will not be picked. Then it runs `globu-worker claim <KEY>`, which claims the issue as the person, resolves the references, adds the worktrees and writes the brief, or releases the issue when it is not ready. It then runs the `issue-deliver` skill in the prepared worktree, with the one difference that a question can be put to the user. When the handback is written it shows it with the commits and asks whether to hand back, keep working or give the issue back. On a yes, `globu-worker finish <run-id>` pushes, opens the pull requests and comments on the issue; on a no, `globu-worker release <run-id>` gives the issue back with the blocked label. The session commands use the session's own Globu home and the person's checkouts, so the person's modes apply. The skill never runs `once`, `run` or `retry`, which would start a second, headless Claude.
 
@@ -80,7 +80,7 @@ Each cycle it runs `globu-worker poll`, claims candidates with `globu-worker cla
 
 ## issue-supervise
 
-Delegates issues to a [globu-worker](./worker.md) and waits for each run from the current session, without implementing anything here. The worker cycles either on another machine or on this one in its own home. Claude picks it when the user asks to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
+Delegates issues to a [globu-worker](./worker.md) and waits for each run from the current session, without implementing anything here. The worker cycles either on another machine or on this one in its own home. Claude picks it when the user asks to deliver the issues `issue-plan` filed, or to plan, create issues and deliver with a worker set up in `supervise.yaml`, to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
 
 Jira is the only channel into the worker. Before it delegates, the skill runs `globu-worker status` against the worker's home and tells the user when no worker runs there or a limit holds it, with the [exit code](./worker.md#status) telling them apart. On any other exit code it shows the output and stops, and a failed SSH connection counts toward its three tries. It marks an issue with `globu-worker delegate <KEY> --session` on this machine, with the session's home, and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says with the worker's home. It then starts `globu-worker events --follow --issue <KEY> --since <seq>` against the worker's home in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
 

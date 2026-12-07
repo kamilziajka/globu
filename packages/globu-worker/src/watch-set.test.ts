@@ -196,7 +196,63 @@ describe("watching a set of issues", () => {
       "E checks failing, the worker repairs it",
       "F closed without a merge"
     ]);
-    at(e, "repair-failed");
-    expect(e.state).toBe("handed-back");
+    at(e, "repair-failed", { pullRequest: "u", exhausted: false });
+    expect(e.state).toBe("checks-failing");
+    at(e, "repair-failed", { pullRequest: "u", exhausted: true });
+    expect(e.state).toBe("attention");
+  });
+
+  it("keeps watching after a partial merge, since the issue stays open", async () => {
+    const logs = storing();
+    const watch = await watching(logs, { since: 0, issues: ["MR-1", "MR-2"] }, [
+      () => {
+        say("merged", { key: "MR-1", pullRequests: ["https://x/pull/1"], outcome: "partial" });
+        say("merged", { key: "MR-2", pullRequests: ["https://x/pull/2"] });
+      },
+      () => say("stopped", { reason: "a signal" })
+    ]);
+    expect(watch.code).toBe(STOPPED_EXIT);
+    expect(watch.summary).toEqual(["MR-1 merged as partial, the issue stays open", "MR-2 merged"]);
+  });
+
+  it("reads a failed repair as failing checks until the repairs are exhausted", async () => {
+    const logs = storing();
+    say("claimed", { key: "MR-1" });
+    say("waiting", { key: "MR-2", on: ["MR-1"] });
+    const start = say("handed-back", { key: "MR-1", pullRequests: ["https://x/pull/1"] });
+    const failing = await watching(logs, { since: start, issues: ["MR-1", "MR-2"] }, [
+      () => {
+        say("checks-failing", { key: "MR-1", pullRequest: "https://x/pull/1" });
+        say("repair-failed", { key: "MR-1", pullRequest: "https://x/pull/1", reason: "tests", exhausted: false });
+      },
+      () => say("stopped", { reason: "a signal" })
+    ]);
+    expect(failing.code).toBe(STOPPED_EXIT);
+    expect(failing.summary).toEqual(["MR-1 checks failing, the worker repairs it", "MR-2 waiting on MR-1"]);
+
+    const exhausted = await watching(logs, { since: failing.last, issues: ["MR-1", "MR-2"] }, [
+      () => {
+        say("repair-failed", { key: "MR-1", pullRequest: "https://x/pull/1", reason: "tests", exhausted: true });
+        say("needs-human", { key: "MR-1", pullRequest: "https://x/pull/1" });
+      }
+    ]);
+    expect(exhausted.code).toBe(ATTENTION_EXIT);
+    expect(exhausted.summary[0]).toBe("MR-1 needs a person: https://x/pull/1");
+  });
+
+  it("does not count an issue that waits on a key outside the set as held by merges", async () => {
+    const logs = storing();
+    const watch = await watching(logs, { since: 0, issues: ["MR-1", "MR-2"] }, [
+      () => {
+        say("handed-back", { key: "MR-1", pullRequests: ["https://x/pull/1"] });
+        say("waiting", { key: "MR-2", on: ["MR-1", "OUT-7"] });
+      },
+      () => say("stopped", { reason: "a signal" })
+    ]);
+    expect(watch.code).toBe(STOPPED_EXIT);
+    expect(watch.summary).toEqual([
+      "MR-1 handed back, waiting for your merge: https://x/pull/1",
+      "MR-2 waiting on MR-1, OUT-7"
+    ]);
   });
 });

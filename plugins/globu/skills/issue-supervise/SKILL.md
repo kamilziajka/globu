@@ -1,6 +1,6 @@
 ---
 name: issue-supervise
-description: Delegate Jira issues to a Globu worker, on another machine or on this one in its own home, and wait for each run from this session. Marks the issue through Jira with globu-worker delegate, follows the worker's events in the background, over SSH or directly from the worker's home, and reports the pull requests, the release reason and the handback's question or what the machine needs. Use when the user asks to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
+description: Delegate Jira issues to a Globu worker, on another machine or on this one in its own home, and wait for each run from this session. Marks the issue through Jira with globu-worker delegate, follows the worker's events in the background, over SSH or directly from the worker's home, and reports the pull requests, the release reason and the handback's question or what the machine needs. Use when the user asks to deliver the issues issue-plan filed or to plan, create issues and deliver with a worker set up in supervise.yaml, to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
 ---
 
 # Supervise a worker
@@ -66,7 +66,7 @@ With the local form, check the home before anything else: when the directory `<h
    | 69 | `stopped` | The worker stopped. With `machine: true` the `reason` is what the machine needs. With `machine: false` someone stopped it with a signal. Nothing runs until it is started again on its machine |
    | 255 | none | SSH form only: SSH lost the connection. Go to step 8 |
 
-   A set watch prints, after the events, one line `{"summary": {"issues": [...], "held": ..., "merge": [...]}}`. Report the set in one line per issue from `issues`: `merged`, `handed-back` with its `pullRequests` and "waiting for your merge", `waiting` with the keys in `on` it waits on, `queued` behind the hold in `on`, `running`, `released` with its `reason`, `attention` with its `pullRequest`, `checks-failing`, `closed` or `unseen` when the worker has not taken it up yet. Its exit codes:
+   A set watch prints, after the events, one line `{"summary": {"issues": [...], "held": ..., "merge": [...]}}`. Report the set in one line per issue from `issues`: `merged`, `handed-back` with its `pullRequests` and "waiting for your merge", `waiting` with the keys in `on` it waits on, `queued` behind the hold in `on`, `running`, `released` with its `reason`, `attention` with its `pullRequest`, `checks-failing`, `partial` for a partial merge whose issue stays open, `closed` or `unseen` when the worker has not taken it up yet. Its exit codes:
 
    | Exit code | Set |
    |---|---|

@@ -109,6 +109,9 @@ function sessionJira(): JiraClient {
     },
     transitionTo: async (_key, status) => {
       stored.status = status;
+    },
+    comment: async (_key, body) => {
+      stored.comments.push({ author: "Bot", created: "", body });
     }
   };
 }

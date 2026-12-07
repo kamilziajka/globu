@@ -20,13 +20,26 @@ export function parseLevel(value: string): Level {
 }
 
 export function redact(text: string, secrets: string[]): string {
-  let result = text.replace(/(extraheader=)[^"]*/g, `$1${REDACTED}`);
+  let result = text
+    .replace(/(extraheader=)[^"]*/g, `$1${REDACTED}`)
+    .replace(/(Authorization:\s*(?:Basic|Bearer|token)\s+)[\w+/=.~-]+/gi, `$1${REDACTED}`);
   for (const secret of secrets.filter((value) => value.length >= MIN_SECRET)) {
-    for (const form of new Set([secret, JSON.stringify(secret).slice(1, -1)])) {
+    const basic = Buffer.from(`x-access-token:${secret}`).toString("base64");
+    for (const form of new Set([secret, JSON.stringify(secret).slice(1, -1), basic])) {
       result = result.split(form).join(REDACTED);
     }
   }
   return result;
+}
+
+let known: string[] = [];
+
+export function useSecrets(secrets: string[]): void {
+  known = secrets;
+}
+
+export function scrub(text: string): string {
+  return redact(text, known);
 }
 
 export function tail(text: string): string {

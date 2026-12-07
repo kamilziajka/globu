@@ -105,7 +105,7 @@ function jira(): FakeJira {
       status: "Delivery",
       statusId: "2",
       assignee: "bot",
-      comments: [],
+      comments: comments.map((body) => ({ author: "Bot", created: "", body })),
       fields: {}
     }),
     assign: async () => {},
@@ -282,7 +282,7 @@ describe("following pull requests", () => {
     const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, claude: "resolve" });
     const record = (await once(worker, { repair: setup.url })).runs[0];
     expect(record).toMatchObject({ state: "handed-back", profile: "fable" });
-    expect(calls.claude[0].args.join(" ")).toContain("--model claude-fable-5-1");
+    expect(calls.claude[0].args.join(" ")).toContain("--model claude-fable-5-2");
   });
 
   it("leaves repairs alone while another process holds an exclusive resource", async () => {
