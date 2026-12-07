@@ -143,6 +143,46 @@ describe("globu in a worker run", () => {
     expect(read(outside, "elsewhere.md")).toBe("# Elsewhere\n");
   });
 
+  it("adds entries to a base of a companion worktree and refuses any other place with exit 2", async () => {
+    const root = base();
+    const companion = base();
+    const other = base();
+    const outside = base();
+    const env = {
+      GLOBU_RUN_COMPANIONS: ["", "relative", path.join(companion, "gone"), companion, other].join(path.delimiter)
+    };
+    const io = captureIo(root);
+    expect(
+      await workerMain(["globu", "base", "log", path.join(companion, "wiki"), "2026-01-02", "first"], io, env, {
+        signals: new EventEmitter()
+      })
+    ).toBe(0);
+    expect(io.stdout).toBe(
+      `updated ${path.relative(fs.realpathSync(root), fs.realpathSync(companion))}${native("/wiki/log.md")}\n`
+    );
+    expect(read(companion, "wiki/log.md")).toBe("# Knowledge base update log\n\n## 2026-01-02\n* first\n");
+    expect(launcherMain(["base", "log", path.join(other, "wiki"), "2026-01-02", "x"], captureIo(root), env)).toBe(0);
+
+    const refusals: [string, NodeJS.ProcessEnv][] = [
+      [path.join(outside, "wiki"), env],
+      [`${companion}-sibling`, env],
+      [path.join(companion, "wiki"), {}],
+      [path.join(companion, "wiki"), { GLOBU_RUN_COMPANIONS: "" }]
+    ];
+    for (const [docsDir, runEnv] of refusals) {
+      const refusedIo = captureIo(root);
+      expect(launcherMain(["base", "log", docsDir, "2026-01-03", "x"], refusedIo, runEnv)).toBe(2);
+      expect(refusedIo.stderr).toContain(`${docsDir} is outside the run's worktree and its companion worktrees`);
+    }
+    expect(fs.existsSync(path.join(outside, "wiki", "log.md"))).toBe(false);
+    expect(read(companion, "wiki/log.md")).not.toContain("2026-01-03");
+
+    fs.symlinkSync(path.join(outside, "wiki"), path.join(companion, "linked"), "junction");
+    const linkedIo = captureIo(root);
+    expect(launcherMain(["base", "log", path.join(companion, "linked"), "2026-01-03", "x"], linkedIo, env)).toBe(2);
+    expect(fs.existsSync(path.join(outside, "wiki", "log.md"))).toBe(false);
+  });
+
   it("reports a log date that is not YYYY-MM-DD", () => {
     const root = base();
     const file = captureIo(root);

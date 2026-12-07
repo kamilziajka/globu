@@ -193,7 +193,7 @@ export async function workerMain(
   env: NodeJS.ProcessEnv,
   overrides: Overrides
 ): Promise<number> {
-  if (argv[0] === LAUNCHER_COMMAND) return launcherMain(argv.slice(1), io);
+  if (argv[0] === LAUNCHER_COMMAND) return launcherMain(argv.slice(1), io, env);
   const program = new Command("globu-worker")
     .description(DESCRIPTION)
     .version(VERSION)
