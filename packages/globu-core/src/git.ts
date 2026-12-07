@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { gitAuthArgs } from "./auth.js";
+import { type GitEnv, gitAuthEnv } from "./auth.js";
 
 export type Checkout = { root: string; commonDir: string };
 
@@ -30,9 +30,14 @@ function passFatal(err: unknown): void {
   if ((err as GitError).fatal) throw err;
 }
 
-function git(args: string[], cwd?: string): string {
+function git(args: string[], cwd?: string, auth: GitEnv = {}): string {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, ...auth },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim();
   } catch (err) {
     const { message, status = null, code } = err as Error & { status?: number | null; code?: string };
     throw new GitError(`git ${args.join(" ")} failed: ${message.trim()}`, status, code);
@@ -163,11 +168,11 @@ export function commitsBehind(dir: string): number {
 export function clone(repoUrl: string, destDir: string, shallow: boolean, ref?: string): void {
   const depth = shallow ? ["--depth", "1"] : [];
   const branch = ref === undefined ? [] : ["--branch", ref];
-  git([...gitAuthArgs(repoUrl), "clone", ...depth, ...branch, repoUrl, destDir]);
+  git(["clone", ...depth, ...branch, repoUrl, destDir], undefined, gitAuthEnv(repoUrl));
 }
 
 export function pull(dir: string, repoUrl: string | null): void {
-  git([...gitAuthArgs(repoUrl), "pull", "--ff-only"], dir);
+  git(["pull", "--ff-only"], dir, gitAuthEnv(repoUrl));
 }
 
 export function fetch(dir: string): void {

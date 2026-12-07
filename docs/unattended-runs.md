@@ -2,6 +2,7 @@
 type: "Guide"
 title: "Unattended runs"
 description: "How a Claude Code run away from a configured laptop, such as a GitHub Actions job, gets Globu's index, guard and write-back."
+generated: { by: "globu/1.4.0", at: 2026-12-07T17:10:15Z }
 ---
 
 # Unattended runs
@@ -58,7 +59,7 @@ Imported shards have no clone until `globu sync` runs, which clones them read-on
 
 A job has no ssh key and cannot answer a credential prompt. With `GLOBU_GIT_TOKEN` set, every clone Globu makes and every pull of a clone it owns goes over https with that token:
 
-- The token is sent as an `Authorization` header scoped to the host of the repo, through git's `http.<host>.extraheader`, so it never lands in a remote URL or in a config file.
+- The token is sent as an `Authorization` header scoped to the host of the repo, through git's `http.<host>.extraheader` set by `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in the environment of that git call, so it never lands in a remote URL, a config file, the command line or the error of a failed call. This needs git 2.31 or later.
 - An ssh URL such as `git@github.com:acme/product.git` is rewritten to `https://github.com/acme/product.git` for that git call only, through `url.<https>.insteadOf`. The manifest keeps the ssh URL and the clone keeps it as its origin.
 - The user name in the header is `x-access-token`, which GitHub accepts for personal access tokens and app tokens. `GLOBU_GIT_USER` overrides it, for example `oauth2` for GitLab.
 

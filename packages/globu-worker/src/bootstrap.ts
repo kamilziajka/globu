@@ -1,7 +1,7 @@
 import path from "node:path";
 import { register, resolveAll, syncClaudeDirectories } from "../../globu-core/src/index.js";
 import type { WorkerConfig } from "./config.js";
-import { log } from "./logger.js";
+import { log, scrub } from "./logger.js";
 import { deliveryShards } from "./projects.js";
 
 export function bootstrapShards(config: WorkerConfig, home: string): string[] {
@@ -18,7 +18,9 @@ export function bootstrapShards(config: WorkerConfig, home: string): string[] {
       register({ locator: repo, cwd: home, id, dest, mode: "write" });
     } catch (err) {
       throw new Error(
-        `could not clone ${repo} for shard ${id}: ${(err as Error).message}\nA private repository needs GLOBU_GIT_TOKEN, or on github.com a GH_TOKEN that can read it.`
+        scrub(
+          `could not clone ${repo} for shard ${id}: ${(err as Error).message}\nA private repository needs GLOBU_GIT_TOKEN, or on github.com a GH_TOKEN that can read it.`
+        )
       );
     }
     log().info("registered", { shard: id, repo, path: dest });

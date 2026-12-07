@@ -36,6 +36,11 @@ describe("renderBrief", () => {
         comments: [
           { author: "Bot", created: "2026-11-04", body: "Released by the Globu worker: setup failed\n\nRun r0 as Bot" },
           { author: "Kamil", created: "2026-11-05", body: "Also this." },
+          {
+            author: "Bot",
+            created: "2026-11-05",
+            body: "Claimed by the Globu worker on mac for run MR-7-20261105T102030Z (claim 0a1b)."
+          },
           { author: "Bot", created: "2026-11-05", body: `Released by the Globu worker: ${"x".repeat(250)}` }
         ],
         fields: {

@@ -19,6 +19,7 @@ import {
   register,
   removeProject,
   renderIndex,
+  renderSessionIndex,
   reprobe,
   resolveActive,
   resolveAll,
@@ -357,7 +358,7 @@ export function globuMain(argv: string[], io: Io): number {
 
       command(program, "index", "print the text the session hook injects").action((options: JsonOption) => {
         const { shards, context: active } = resolveActive(io.cwd);
-        const index = renderIndex(shards, active, io.cwd);
+        const index = renderSessionIndex(shards, active, io.cwd);
         print(io, options.json, { context: active, index }, index);
       });
 
@@ -406,7 +407,7 @@ export function globuMain(argv: string[], io: Io): number {
           const cwd = readHookInput(io)?.cwd ?? io.cwd;
           try {
             const { shards, context: active } = resolveActive(cwd);
-            const index = renderIndex(shards, active, cwd);
+            const index = renderSessionIndex(shards, active, cwd);
             if (index) io.out(index);
           } catch (err) {
             io.out(`Globu could not load its shard index: ${(err as Error).message}`);

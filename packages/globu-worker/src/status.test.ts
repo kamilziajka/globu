@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { loadManifest, register, saveManifest } from "../../globu-core/src/index.js";
 import { captureIo, initRepo, tempDir, write } from "../../testing/index.js";
 import { workerMain } from "./cli.js";
-import { HELD_EXIT, NOT_RUNNING_EXIT, statusLines, workerStatus } from "./status.js";
+import { HELD_EXIT, NOT_RUNNING_EXIT, statusLines, UNKNOWN_EXIT, workerStatus } from "./status.js";
 
 const NOW = new Date("2026-12-07T15:00:00.000Z");
 const SINCE = "2026-12-07T14:00:00.000Z";
@@ -202,6 +202,39 @@ describe("globu-worker status", () => {
     lock({ pid: process.pid, host: os.hostname() });
     events({ time: "2026-12-07T13:30:00.000Z", ...cap });
     expect(status().holds).toHaveLength(1);
+  });
+
+  it("prints why the limits could not be read and does not report a clean state", async () => {
+    configure();
+    running();
+    write(home(), "subscription.json", "{ not json");
+    const { code, out } = await cli(["status"]);
+    expect(code).toBe(UNKNOWN_EXIT);
+    const lines = out.split("\n");
+    expect(lines.find((line) => line.startsWith("limits\tunknown, "))).toMatch(/JSON/);
+    expect(lines.at(-2)).toBe("cycling, whether a limit holds it is unknown");
+    expect((await cli(["status", "--json"])).out).toContain('"limitError"');
+    fs.rmSync(path.join(home(), "worker.lock"));
+    expect((await cli(["status"])).code).toBe(NOT_RUNNING_EXIT);
+  });
+
+  it("does not report a clean state while a running worker's worker.yaml cannot be read", () => {
+    running();
+    const unread = status();
+    expect(unread.state).toBe("unknown");
+    expect(unread.configError).toContain("no worker configuration");
+  });
+
+  it("reads the manifest of the home it is given and leaves GLOBU_HOME as it found it", () => {
+    configure();
+    const before = process.env.GLOBU_HOME;
+    const other = tempDir();
+    fs.copyFileSync(path.join(home(), "manifest.yaml"), path.join(other, "manifest.yaml"));
+    fs.copyFileSync(path.join(home(), "worker.yaml"), path.join(other, "worker.yaml"));
+    fs.rmSync(path.join(home(), "manifest.yaml"));
+    const elsewhere = workerStatus({ home: other, env: {}, now: () => NOW });
+    expect(elsewhere.projects).toEqual(["mercastra", "sandbox"]);
+    expect(process.env.GLOBU_HOME).toBe(before);
   });
 
   it("counts a lock it cannot read as a worker that runs", () => {

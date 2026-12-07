@@ -11,6 +11,7 @@ import {
   type WatchDeps,
   type WorkerEvent
 } from "./events.js";
+import { type HandbackOutcome, unmet } from "./handback.js";
 
 export type SetState =
   | "unseen"
@@ -22,6 +23,7 @@ export type SetState =
   | "attention"
   | "released"
   | "merged"
+  | "partial"
   | "closed";
 
 export type SetEntry = {
@@ -53,26 +55,42 @@ export function applyEvent(entry: SetEntry, event: WorkerEvent): void {
   } else if (type === "handed-back") {
     entry.state = "handed-back";
     entry.pullRequests = strings(event.pullRequests);
-  } else if (type === "repaired" || type === "repair-failed") entry.state = "handed-back";
-  else if (type === "checks-failing") entry.state = "checks-failing";
-  else if (ATTENTION.has(type)) {
+  } else if (type === "repaired") entry.state = "handed-back";
+  else if (type === "checks-failing" || (type === "repair-failed" && event.exhausted !== true))
+    entry.state = "checks-failing";
+  else if (ATTENTION.has(type) || type === "repair-failed") {
     entry.state = "attention";
     entry.pullRequest = String(event.pullRequest);
   } else if (type === "released") {
     entry.state = "released";
     entry.reason = String(event.reason);
-  } else if (type === "merged" || type === "closed") entry.state = type;
+  } else if (type === "merged" && unmet(event.outcome as HandbackOutcome)) entry.state = "partial";
+  else if (type === "merged" || type === "closed") entry.state = type;
 }
 
 function waitedOn(entries: SetEntry[]): Set<string> {
   return new Set(entries.flatMap((entry) => (entry.state === "waiting" ? strings(entry.on) : [])));
 }
 
+function heldKeys(entries: SetEntry[]): Set<string> {
+  const held = new Set(entries.filter((entry) => entry.state === "handed-back").map((entry) => entry.key));
+  const waiting = entries.filter((entry) => entry.state === "waiting");
+  let grown = true;
+  while (grown) {
+    grown = false;
+    for (const entry of waiting) {
+      if (held.has(entry.key) || !strings(entry.on).every((key) => held.has(key))) continue;
+      held.add(entry.key);
+      grown = true;
+    }
+  }
+  return held;
+}
+
 export function summarize(entries: SetEntry[]): SetSummary {
   const open = entries.filter((entry) => !DONE.has(entry.state));
-  const held =
-    open.some((entry) => entry.state === "handed-back") &&
-    open.every((entry) => entry.state === "handed-back" || entry.state === "waiting");
+  const holding = heldKeys(open);
+  const held = open.some((entry) => entry.state === "handed-back") && open.every((entry) => holding.has(entry.key));
   const blockers = waitedOn(entries);
   const merge = open
     .filter((entry) => entry.state === "handed-back")
@@ -102,6 +120,8 @@ function entryLine(entry: SetEntry): string {
       return `${key} released: ${entry.reason}`;
     case "merged":
       return `${key} merged`;
+    case "partial":
+      return `${key} merged as partial, the issue stays open`;
     case "closed":
       return `${key} closed without a merge`;
   }

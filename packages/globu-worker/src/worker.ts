@@ -4,7 +4,8 @@ import path from "node:path";
 import type { Io } from "../../globu-cli/src/cli/index.js";
 import { defaultRevision, GitError, stopOnGitError } from "../../globu-core/src/git.js";
 import {
-  gitAuthArgs,
+  type GitEnv,
+  gitAuthEnv,
   type RefResult,
   type ResolvedShard,
   resolveActive,
@@ -13,6 +14,7 @@ import {
   sameRepo
 } from "../../globu-core/src/index.js";
 import { type Blocker, backgroundRules, bashRules, renderBrief } from "./brief.js";
+import { claimMark, firstClaim } from "./claim.js";
 import {
   backgroundEnv,
   type ClaudeSummary,
@@ -45,7 +47,7 @@ import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { blockersOf, type JiraClient, type JiraHit, type JiraIssue, type JiraUser, matchesStatus } from "./jira.js";
 import { launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
 import { exclusiveHold, type Hold, lockDir } from "./lock.js";
-import { log, tail } from "./logger.js";
+import { log, scrub, tail } from "./logger.js";
 import { mergedIssues, recordMerged } from "./merged.js";
 import { type Notice, noticeOf, notify, oneLine } from "./notify.js";
 import {
@@ -171,10 +173,15 @@ function persist(deps: WorkerDeps, dir: string, record: RunRecord): void {
   deps.onRun?.(structuredClone(record));
 }
 
-export function git(args: string[], cwd: string): string {
+export function git(args: string[], cwd: string, auth: GitEnv = {}): string {
   const started = Date.now();
   try {
-    const stdout = execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const stdout = execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, ...auth },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim();
     log().debug("command", { command: "git", args, cwd, code: 0, ms: Date.now() - started });
     return stdout;
   } catch (err) {
@@ -188,7 +195,9 @@ export function git(args: string[], cwd: string): string {
       stderr: tail(`${failure.stderr}`)
     });
     const machine = machineFailure("git", { code: failure.status, startError: failure.code });
-    throw machine === null ? err : new MachineProblem(machine);
+    if (machine !== null) throw new MachineProblem(machine);
+    const detail = `${failure.stderr}`.trim() || `exit code ${failure.status}`;
+    throw new Error(scrub(`git ${args.join(" ")} failed: ${detail}`));
   }
 }
 
@@ -402,10 +411,11 @@ function handbackPart(handback: string | null): string {
 async function release(
   deps: WorkerDeps,
   record: RunRecord,
-  reason: string,
+  told: string,
   handback: string | null = null
 ): Promise<RunRecord> {
   const { jira, config, io } = deps;
+  const reason = scrub(told);
   record.state = "released";
   record.reason = reason;
   endRun(record, deps.now());
@@ -437,9 +447,28 @@ async function release(
   return record;
 }
 
-async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser): Promise<boolean> {
+async function standDown(deps: WorkerDeps, record: RunRecord, taken: BranchTaken): Promise<RunRecord> {
+  record.state = "released";
+  record.reason = taken.message;
+  endRun(record, deps.now());
+  const event = emitFor(deps, record, "released", withModel(record, { reason: taken.message, environment: false }));
+  const body = `The Globu worker did not deliver this run: another run delivered to the same branch, \`${taken.branch}\`, first. The issue's status, assignee and labels are left as they are.\n\n${footer(record, deps.now())}`;
+  await postComments(deps, record, [{ on: "issue", target: record.key, body }]);
+  await tell(deps, record, event);
+  return record;
+}
+
+async function failed(deps: WorkerDeps, record: RunRecord, err: unknown): Promise<RunRecord> {
+  if (err instanceof BranchTaken) return await standDown(deps, record, err);
+  return await release(deps, record, failureOf(record, err));
+}
+
+async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser, run: string): Promise<boolean> {
   const { jira, config } = deps;
   const { claimed } = statusesOf(config, issue.key);
+  const mark = claimMark(run);
+  await jira.comment(issue.key, mark.body);
+  if (!firstClaim((await jira.issue(issue.key)).comments, mark.token)) return false;
   await jira.assign(issue.key, me.accountId);
   if (!sameStatus(issue, claimed)) await jira.transitionTo(issue.key, claimed);
   const after = await jira.issue(issue.key);
@@ -447,9 +476,9 @@ async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser): Promise<
 }
 
 export function fetchShard(shard: PresentShard): boolean {
-  const auth = gitAuthArgs(shard.source.repo);
-  git([...auth, "fetch", "--quiet"], shard.path);
-  return git([...auth, "ls-remote", "--heads", "origin"], shard.path) !== "";
+  const auth = gitAuthEnv(shard.source.repo);
+  git(["fetch", "--quiet"], shard.path, auth);
+  return git(["ls-remote", "--heads", "origin"], shard.path, auth) !== "";
 }
 
 export function addWorktree(shard: PresentShard, tree: string, branch: string): Worktree {
@@ -505,6 +534,17 @@ export function authorEnv({ author }: Settings["git"]): NodeJS.ProcessEnv {
   };
 }
 
+const REJECTED = /\[rejected\].*\((fetch first|non-fast-forward)\)/;
+
+export class BranchTaken extends Error {
+  readonly branch: string;
+
+  constructor(branch: string) {
+    super(`another run delivered to the branch ${branch}`);
+    this.branch = branch;
+  }
+}
+
 export async function openPullRequest(
   deps: WorkerDeps,
   worktree: Worktree,
@@ -513,10 +553,15 @@ export async function openPullRequest(
   token: string,
   github: Settings["github"]
 ): Promise<string> {
-  git(
-    [...gitAuthArgs(worktree.shard.source.repo, { token }), "push", "--quiet", "-u", "origin", worktree.branch],
-    worktree.tree
-  );
+  try {
+    git(
+      ["push", "--quiet", "-u", "origin", worktree.branch],
+      worktree.tree,
+      gitAuthEnv(worktree.shard.source.repo, { token })
+    );
+  } catch (err) {
+    throw REJECTED.test((err as Error).message) ? new BranchTaken(worktree.branch) : err;
+  }
   worktree.pushed = true;
   const args = [
     "pr",
@@ -977,7 +1022,7 @@ async function runOne(deps: WorkerDeps, candidate: Claimed, record: RunRecord, d
     const outcome = await execute(deps, prepared);
     return await conclude(deps, prepared, outcome);
   } catch (err) {
-    return await release(deps, record, failureOf(record, err));
+    return await failed(deps, record, err);
   } finally {
     discard(dir, worktrees);
     persist(deps, dir, record);
@@ -1009,8 +1054,8 @@ export async function claimIssue(deps: WorkerDeps, key: string): Promise<ClaimRe
   if (project === null) throw new Error(`no project this worker serves has the Jira key ${projectOf(key)}`);
   const unusable = sessionProblem(deps, project) ?? (await sessionIdentityProblem(deps, project));
   if (unusable !== null) throw new Error(unusable);
-  if (!(await claim(deps, issue, me))) throw new Error(`${key} is claimed by someone else`);
   const record = newRun(key, deps.now(), identity, "session");
+  if (!(await claim(deps, issue, me, record.id))) throw new Error(`${key} is claimed by someone else`);
   const dir = path.join(runsDir(home), record.id);
   const worktrees: Worktree[] = [];
   let prepared: Prepared | null = null;
@@ -1059,7 +1104,7 @@ export async function finishRun(deps: WorkerDeps, id: string, model?: string): P
   try {
     await conclude(deps, prepared, null);
   } catch (err) {
-    await release(deps, record, failureOf(record, err));
+    await failed(deps, record, err);
   } finally {
     discard(dir, worktrees);
     persist(deps, dir, record);
@@ -1131,10 +1176,10 @@ function deleteBranch(deps: WorkerDeps, record: RunRecord, pull: PullRequest, to
       | PresentShard
       | undefined;
     if (shard === undefined) throw new Error(`no registered shard has the repository of ${pull.url}`);
-    const auth = gitAuthArgs(shard.source.repo, { token });
-    git([...auth, "fetch", "--quiet", "--prune"], shard.path);
+    const auth = gitAuthEnv(shard.source.repo, { token });
+    git(["fetch", "--quiet", "--prune"], shard.path, auth);
     if (git(["branch", "--remotes", "--list", `origin/${branch}`], shard.path) !== "") {
-      git([...auth, "push", "--quiet", "origin", "--delete", branch], shard.path);
+      git(["push", "--quiet", "origin", "--delete", branch], shard.path, auth);
     }
     if (git(["branch", "--list", branch], shard.path) !== "") git(["branch", "-D", branch], shard.path);
     emitFor(deps, record, "branch-deleted", { branch, pullRequest: pull.url });
@@ -1347,7 +1392,7 @@ async function attemptRepair(
   if (commitsOn(worktrees[0]) === 0) return "the repair made no commits";
   record.state = "pushing";
   persist(deps, dir, record);
-  git([...gitAuthArgs(shard.source.repo, { token }), "push", "--quiet", "origin", pull.head], tree);
+  git(["push", "--quiet", "origin", pull.head], tree, gitAuthEnv(shard.source.repo, { token }));
   return null;
 }
 
@@ -1608,7 +1653,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
       ? prioritized(await jira.search(searchJql(config), SEARCH_LIMIT), config.jira.priorityLabel)
       : [options.issue];
   say("cycle", { dryRun, eligible: keys });
-  const picked: Claimed[] = [];
+  const picked: (Claimed & { record: RunRecord })[] = [];
   const plan: PlanEntry[] = [];
   const stored = loadRuns(home);
   for (const key of keys) {
@@ -1644,12 +1689,15 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         say("waiting", { key, on: held });
       } else if (dryRun) {
         entry.action = dryRunAction(config, candidate);
-      } else if (await claim(deps, issue, me)) {
-        entry.action = "claimed";
-        say("claimed", { key });
-        picked.push({ ...candidate, project });
       } else {
-        entry.action = "skipped, claimed by someone else";
+        const record = newRun(key, deps.now(), identity);
+        if (await claim(deps, issue, me, record.id)) {
+          entry.action = "claimed";
+          say("claimed", { key });
+          picked.push({ ...candidate, project, record });
+        } else {
+          entry.action = "skipped, claimed by someone else";
+        }
       }
     }
   }
@@ -1665,10 +1713,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
   const runs = await settlingMeanwhile(
     deps,
     Promise.all(
-      picked.map((candidate) => {
-        const record = newRun(candidate.issue.key, deps.now(), identity);
-        return runOne(deps, candidate, record, path.join(runsDir(home), record.id));
-      })
+      picked.map(({ record, ...candidate }) => runOne(deps, candidate, record, path.join(runsDir(home), record.id)))
     )
   );
   for (const record of runs) io.out(describe(record));

@@ -32,7 +32,7 @@ import { hold, POLL_MS } from "./hold.js";
 import { jiraClient } from "./jira.js";
 import { LAUNCHER_COMMAND, launcherMain } from "./launcher.js";
 import { exclusiveHold, type Hold, withLockPid } from "./lock.js";
-import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } from "./logger.js";
+import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger, useSecrets } from "./logger.js";
 import { fileIssues } from "./plan.js";
 import { smokeNames, smokeTest } from "./smoke.js";
 import { narrating, parseMode, type ReadKey, start } from "./start.js";
@@ -78,7 +78,7 @@ that needs a person and 69 when the worker stopped. --follow with several --issu
 prints a line per issue at the end: it exits 0 when all are merged or closed, 12 when only merges hold the set and 10, 11 or 69
 as above.
 status reads the same home with no secrets: it exits 0 while a worker cycles and claims, 75 while one cycles but a
-limit holds it and 69 when none runs.
+limit holds it, 1 while one cycles but worker.yaml or the limits cannot be read and 69 when none runs.
 hold needs no home or worker.yaml: it takes the lock files in GLOBU_LOCK_DIR, ~/.globu/locks by default.`;
 
 type Global = { logLevel?: string };
@@ -97,8 +97,10 @@ function buildDeps(io: Io, given: NodeJS.ProcessEnv, overrides: Overrides, homes
   }
   const now = overrides.now ?? (() => new Date());
   const level = parseLevel(global.logLevel ?? env.GLOBU_LOG_LEVEL ?? "info");
-  const logger = fileLogger({ dir: path.join(homes.home, "logs"), level, secrets: secretValues(env), now });
+  const secretList = secretValues(env);
+  const logger = fileLogger({ dir: path.join(homes.home, "logs"), level, secrets: secretList, now });
   setLogger(logger);
+  useSecrets(secretList);
   setSequence(fileSequence(homes.home));
   for (const warning of loaded.warnings) {
     logger.warn(warning);
