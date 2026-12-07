@@ -47,6 +47,22 @@ describe("gitAuthEnv", () => {
     });
   });
 
+  it("adds its entries after the GIT_CONFIG entries the environment already has", () => {
+    process.env.GLOBU_GIT_TOKEN = "secret";
+    const given = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "safe.directory",
+      GIT_CONFIG_VALUE_0: "/srv/notes"
+    };
+    expect(gitAuthEnv("git@github.com:acme/notes.git", undefined, given)).toEqual({
+      GIT_CONFIG_COUNT: "3",
+      GIT_CONFIG_KEY_1: "http.https://github.com/.extraheader",
+      GIT_CONFIG_VALUE_1: BASIC,
+      GIT_CONFIG_KEY_2: "url.https://github.com/.insteadOf",
+      GIT_CONFIG_VALUE_2: "git@github.com:"
+    });
+  });
+
   it("honours the user name override and leaves other sources alone", () => {
     process.env.GLOBU_GIT_TOKEN = "secret";
     process.env.GLOBU_GIT_USER = "oauth2";

@@ -1866,6 +1866,20 @@ describe("once", () => {
     expect(jira.comments["MR-7"].join("\n")).not.toContain("Released by the Globu worker");
   });
 
+  it("leaves the issue alone when the older branch cannot be fetched", async () => {
+    const world = setup();
+    endedGit.when = (args) => args[0] === "fetch" && args.some((arg) => arg.startsWith("agent/MR-7-"));
+    endedGit.status = 128;
+    try {
+      const { jira, record } = await runWith(world, [issue("MR-7")], { raced: "stale", commit: true, handback: true });
+      expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+      expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
+    } finally {
+      endedGit.when = null;
+      endedGit.status = 3221225794;
+    }
+  });
+
   it("leaves the issue alone when the pull requests of the older branch cannot be listed", async () => {
     const world = setup();
     const { jira, record } = await runWith(world, [issue("MR-7")], {

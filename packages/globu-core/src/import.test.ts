@@ -13,6 +13,7 @@ import {
   tempDir,
   write
 } from "../../testing/index.js";
+import { clone } from "./git.js";
 import { importManifests } from "./import.js";
 import { loadManifest, type Manifest, saveManifest } from "./manifest.js";
 import { clonesDir, manifestPath, statePath } from "./paths.js";
@@ -364,5 +365,28 @@ describe("import from a repo", () => {
 
     delete process.env.GLOBU_GIT_TOKEN;
     expect(sync()[0]).toMatchObject({ action: "error", error: expect.stringMatching(/pull --ff-only failed/) });
+  });
+
+  it("keeps the GIT_CONFIG entries of the environment in an authenticated clone", async () => {
+    const root = path.join(sandbox, "served");
+    initRepo(path.join(root, "notes.git"), { "docs/index.md": baseIndex("notes") });
+    const expected = `Basic ${Buffer.from("x-access-token:secret").toString("base64")}`;
+    server = await serveGit(root, expected);
+    const given = {
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "safe.directory",
+      GIT_CONFIG_VALUE_0: sandbox,
+      GIT_CONFIG_KEY_1: "clone.defaultRemoteName",
+      GIT_CONFIG_VALUE_1: "upstream"
+    };
+    Object.assign(process.env, given, { GLOBU_GIT_TOKEN: "secret" });
+    const dest = path.join(sandbox, "clone");
+    try {
+      clone(server.url("notes.git"), dest, true);
+    } finally {
+      for (const name of Object.keys(given)) delete process.env[name];
+    }
+    expect(git(dest, "remote")).toBe("upstream");
+    expect(server.requests().every((line) => line.endsWith(expected))).toBe(true);
   });
 });
