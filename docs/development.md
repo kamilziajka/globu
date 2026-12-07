@@ -2,7 +2,7 @@
 type: "Guide"
 title: "Development"
 description: "Tooling, quality gates and conventions for working on this repo: Node version, TypeScript, Biome, tests, coverage, comment policy, landing a change through a pull request, CI and releasing."
-generated: { by: "globu/1.4.0", at: 2026-12-07T22:55:17Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T23:00:44Z }
 ---
 
 # Development
@@ -23,7 +23,7 @@ A linked git worktree, such as the ones Claude Code sessions run in under `.clau
 
 The hook runs on a commit, not on a rebase. When `main` moved while a branch was in work, as it does with several sessions merging into it, rebase the branch and run `npm run verify` by hand before pushing: the commits were verified against the old `main`, and a change that landed in between can break them without a conflict. A rebased branch that was pushed before needs `git push --force-with-lease`. Merging `origin/main` into the branch needs no force push and gives the same squash merge. A merge that commits on its own runs git's `pre-merge-commit` hook, which this repo does not have, so either run `npm run verify` by hand after it or merge with `git merge --no-commit origin/main` and then `git commit`, which runs `pre-commit`.
 
-Two branches that both edited a doc almost always conflict on its `generated:` line, since every edit restamps it. In a merge or rebase by hand, keep exactly one `generated:` line, the one with the later `at`, and do the same for a `verified:` line, then search the doc for a leftover `<<<<<<<` before committing: a marker in the frontmatter breaks the doc without failing a test. The worker's repair settles these conflicts on its own, see [stamp conflicts](worker.md#stamp-conflicts).
+Two branches that both edited a doc almost always conflict on its `generated:` line, since every edit restamps it. In a merge or rebase by hand, keep exactly one `generated:` line, the one with the later `at`. A `verified:` line is a list that only grows, so keep one line that holds the entries of both sides, each once. Then search the doc for a leftover `<<<<<<<` before committing: a marker in the frontmatter breaks the doc without failing a test. The worker's repair settles a `generated:` conflict on its own and leaves a `verified:` one to Claude, see [stamp conflicts](worker.md#stamp-conflicts).
 
 ## Landing a change
 

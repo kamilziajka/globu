@@ -17,11 +17,16 @@ describe("settledStamps", () => {
     expect(settledStamps(doc(LATE, EARLY))).toBe(settled);
   });
 
-  it("keeps the later verification of a verified line and reads a diff3 base section", () => {
-    const early = 'verified: [{ by: "kim", at: 2026-12-01T10:00:00Z }]';
-    const late = 'verified: [{ by: "kim", at: 2026-12-01T10:00:00Z }, { by: "lee", at: "2026-12-05T10:00:00Z" }]';
-    const text = ["---", "<<<<<<< HEAD", late, "||||||| base", "verified: []", "=======", early, ">>>>>>> x", "---"];
-    expect(settledStamps(text.join("\n"))).toBe(["---", late, "---"].join("\n"));
+  it("reads a diff3 base section", () => {
+    const text = ["---", "<<<<<<< HEAD", LATE, "||||||| base", "generated: {}", "=======", EARLY, ">>>>>>> x", "---"];
+    expect(settledStamps(text.join("\n"))).toBe(["---", LATE, "---"].join("\n"));
+  });
+
+  it("leaves a verified line to Claude, since either side can hold entries the other lacks", () => {
+    const ours = 'verified: [{ by: "kim", at: 2026-12-01T10:00:00Z }, { by: "lee", at: 2026-12-03T10:00:00Z }]';
+    const theirs = 'verified: [{ by: "kim", at: 2026-12-01T10:00:00Z }, { by: "sam", at: 2026-12-05T10:00:00Z }]';
+    expect(settledStamps(doc(ours, theirs))).toBeNull();
+    expect(settledStamps(doc(theirs, ours))).toBeNull();
   });
 
   it("settles a file with CRLF line ends", () => {

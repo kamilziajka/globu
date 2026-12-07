@@ -1,20 +1,18 @@
-const FIELD_RE = /^(generated|verified):\s/;
-const AT_RE = /\bat:\s*"?([^",}\s]+)/g;
+const STAMP_RE = /^generated:\s/;
+const AT_RE = /\bat:\s*"?([^",}\s]+)/;
 const FENCE_RE = /^﻿?---\r?$/;
 const OPEN = "<<<<<<< ";
 const BASE = "||||||| ";
 const CLOSE = ">>>>>>> ";
 
-function latest(line: string): number {
-  const times = [...line.matchAll(AT_RE)].map((match) => Date.parse(match[1]));
-  return times.length === 0 ? Number.NaN : Math.max(...times);
+function stampedAt(line: string): number {
+  return Date.parse(AT_RE.exec(line)?.[1] ?? "");
 }
 
 function laterStamp(ours: string[], theirs: string[]): string | null {
   if (ours.length !== 1 || theirs.length !== 1) return null;
-  const field = FIELD_RE.exec(ours[0])?.[1];
-  if (field === undefined || FIELD_RE.exec(theirs[0])?.[1] !== field) return null;
-  const [mine, other] = [latest(ours[0]), latest(theirs[0])];
+  if (!STAMP_RE.test(ours[0]) || !STAMP_RE.test(theirs[0])) return null;
+  const [mine, other] = [stampedAt(ours[0]), stampedAt(theirs[0])];
   if (Number.isNaN(mine) || Number.isNaN(other)) return null;
   return other > mine ? theirs[0] : ours[0];
 }

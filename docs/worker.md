@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T22:55:17Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T23:00:44Z }
 ---
 
 # globu-worker
@@ -658,7 +658,7 @@ A handed-back run stays the worker's business until its pull requests are merged
 
 ### Stamp conflicts
 
-Every run that edits a doc stamps it, so two pull requests that touch the same doc conflict on its `generated:` line even when their edits are far apart. A repair settles such a conflict by rule: a conflict hunk that holds nothing but one `generated:` line on each side, inside the YAML frontmatter of a Markdown file, keeps the line with the later `at`. A `verified:` line is settled the same way, comparing the latest `at` it holds. When every conflict of a file is of that kind, the file is written and staged; a file with any other conflict, including a hunk that holds the stamp and another line, is left as it is. When no conflicted file is left the worker commits the merge and pushes it as it does a clean one. Otherwise the repair brief lists only the files still conflicted.
+Every run that edits a doc stamps it, so two pull requests that touch the same doc conflict on its `generated:` line even when their edits are far apart. A repair settles such a conflict by rule: a conflict hunk that holds nothing but one `generated:` line on each side, inside the YAML frontmatter of a Markdown file, keeps the line with the later `at`. A `verified:` line is not settled by rule: it is a list that both sides may have added a verification to, so keeping one side would drop the other's, and the hunk goes to Claude. When every conflict of a file is of that kind, the file is written and staged; a file with any other conflict, including a hunk that holds the stamp and another line, is left as it is. When no conflicted file is left the worker commits the merge and pushes it as it does a clean one. Otherwise the repair brief lists only the files still conflicted.
 
 Each repair is a run of its own, with an id of the form `<KEY>-repair-<attempt>-<time>`, `repairOf` naming the run it repairs, its cost counted against `limits.dayUsd` and its own `repair` and `repaired` or `repair failed` log events. It comments on the pull request and the issue whatever the outcome. The repair's `run.json` is written with its state and reason before either comment is sent, and a comment that cannot be posted, because `gh` or Jira fails at that moment, does not undo the repair: it is [kept](#comments-that-cannot-be-posted) and posted by a later cycle. Only failed repairs count against `repairs`, since a pull request on a busy base branch may need several good ones. After that many failures the pull request is handed to a person: a comment saying so, the label `needs-human` on the pull request when the repository has it, and no further repair unless `once --repair` asks for one. The pull requests of a project the worker no longer serves are still read and settled, but never repaired.
 
