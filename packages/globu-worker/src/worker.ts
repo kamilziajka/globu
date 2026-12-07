@@ -15,7 +15,7 @@ import {
   WORKER_RUN_ENV
 } from "../../globu-core/src/index.js";
 import { type Blocker, backgroundRules, bashRules, renderBrief } from "./brief.js";
-import { claimMark, firstClaim } from "./claim.js";
+import { claimMark, firstClaim, RELEASED } from "./claim.js";
 import {
   backgroundEnv,
   type ClaudeSummary,
@@ -442,7 +442,7 @@ async function release(
     log().error("releasing failed", { run: record.id, key: record.key, error: (err as Error).message });
     io.err(`${record.key}: releasing failed: ${(err as Error).message}`);
   }
-  const body = `Released by the Globu worker: ${reason}${machine}\n\n${handbackPart(handback)}${footer(record, deps.now())}`;
+  const body = `${RELEASED}${reason}${machine}\n\n${handbackPart(handback)}${footer(record, deps.now())}`;
   await postComments(deps, record, [{ on: "issue", target: record.key, body }]);
   await tell(deps, record, event);
   return record;
@@ -460,7 +460,15 @@ async function standDown(deps: WorkerDeps, record: RunRecord, taken: BranchTaken
 }
 
 async function failed(deps: WorkerDeps, record: RunRecord, err: unknown): Promise<RunRecord> {
-  if (err instanceof BranchTaken) return await standDown(deps, record, err);
+  if (err instanceof BranchTaken) {
+    const during = err.committed.getTime() >= new Date(record.startedAt).getTime();
+    if (err.open || during) return await standDown(deps, record, err);
+    return await release(
+      deps,
+      record,
+      `the branch ${err.branch} already exists on the remote with commits from an earlier attempt, last committed ${err.committed.toISOString()}; delete it there and move the issue back to be picked up again`
+    );
+  }
   return await release(deps, record, failureOf(record, err));
 }
 
@@ -539,11 +547,20 @@ const REJECTED = /\[rejected\].*\((fetch first|non-fast-forward)\)/;
 
 export class BranchTaken extends Error {
   readonly branch: string;
+  readonly committed: Date;
+  readonly open: boolean;
 
-  constructor(branch: string) {
+  constructor(branch: string, committed: Date, open: boolean) {
     super(`another run delivered to the branch ${branch}`);
     this.branch = branch;
+    this.committed = committed;
+    this.open = open;
   }
+}
+
+function remoteCommitted(worktree: Worktree, auth: GitEnv): Date {
+  git(["fetch", "--quiet", "origin", worktree.branch], worktree.tree, auth);
+  return new Date(git(["log", "-1", "--format=%cI", "FETCH_HEAD"], worktree.tree));
 }
 
 export async function openPullRequest(
@@ -554,14 +571,24 @@ export async function openPullRequest(
   token: string,
   github: Settings["github"]
 ): Promise<string> {
+  const auth = gitAuthEnv(worktree.shard.source.repo, { token });
   try {
-    git(
-      ["push", "--quiet", "-u", "origin", worktree.branch],
-      worktree.tree,
-      gitAuthEnv(worktree.shard.source.repo, { token })
-    );
+    git(["push", "--quiet", "-u", "origin", worktree.branch], worktree.tree, auth);
   } catch (err) {
-    throw REJECTED.test((err as Error).message) ? new BranchTaken(worktree.branch) : err;
+    if (!REJECTED.test((err as Error).message)) throw err;
+    const listed = await deps.run(
+      "gh",
+      ["pr", "list", "--head", worktree.branch, "--state", "open", "--json", "number", "--jq", "length"],
+      { cwd: worktree.tree, env: { ...deps.env, GH_TOKEN: token } }
+    );
+    const open = listed.code !== 0 || Number(listed.stdout.trim()) > 0;
+    let committed: Date;
+    try {
+      committed = remoteCommitted(worktree, auth);
+    } catch {
+      throw new BranchTaken(worktree.branch, deps.now(), true);
+    }
+    throw new BranchTaken(worktree.branch, committed, open);
   }
   worktree.pushed = true;
   const args = [

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -239,7 +240,9 @@ function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
 type Script = {
   noIdentity?: boolean;
   commit?: boolean;
-  raced?: boolean;
+  raced?: boolean | "stale";
+  branchOpen?: boolean;
+  listFails?: boolean;
   companionCommit?: boolean;
   handback?: boolean | string;
   stream?: string;
@@ -280,10 +283,16 @@ function checkResult(answer: string): string {
   return JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.04, num_turns: 3, result: answer });
 }
 
-function commitIn(dir: string, file: string): void {
+function commitIn(dir: string, file: string, committed?: string): void {
   write(dir, file, "export {};\n");
   git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", "MR-7 change");
+  if (committed === undefined) git(dir, "commit", "-q", "-m", "MR-7 change");
+  else {
+    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "old"], {
+      cwd: dir,
+      env: { ...process.env, GIT_COMMITTER_DATE: committed, GIT_AUTHOR_DATE: committed }
+    });
+  }
 }
 
 function fakeRunner(script: Script, calls: Calls): Runner {
@@ -307,6 +316,10 @@ function fakeRunner(script: Script, calls: Calls): Runner {
       calls.gh.push(args);
       if (args[0] === "api") {
         return { code: script.ghLoginFails ? 1 : 0, stdout: "octocat\n", stderr: "", timedOut: false };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        if (script.listFails) return { code: 1, stdout: "", stderr: "HTTP 403\n", timedOut: false };
+        return { code: 0, stdout: script.branchOpen ? "1\n" : "0\n", stderr: "", timedOut: false };
       }
       if (script.labelFails && (args[0] === "label" || args[1] === "edit")) {
         return { code: 1, stdout: "", stderr: "HTTP 403: Resource not accessible\n", timedOut: false };
@@ -332,7 +345,7 @@ function fakeRunner(script: Script, calls: Calls): Runner {
     if (script.raced) {
       const branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
       git(cwd, "checkout", "-q", "-b", "other-run");
-      commitIn(cwd, "src/other.ts");
+      commitIn(cwd, "src/other.ts", script.raced === "stale" ? "2026-10-01T08:00:00Z" : undefined);
       git(cwd, "push", "-q", "origin", `other-run:${branch}`);
       git(cwd, "checkout", "-q", branch);
     }
@@ -1799,7 +1812,7 @@ describe("once", () => {
     });
     expect(record).toMatchObject({ state: "released", pullRequests: [] });
     expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
-    expect(calls.gh.filter((args) => args[0] === "pr")).toEqual([]);
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
     expect(jira.store.get("MR-7")).toMatchObject({
       status: "Delivery",
       assignee: "bot",
@@ -1822,6 +1835,63 @@ describe("once", () => {
       endedGit.when = null;
       endedGit.status = 3221225794;
     }
+  });
+
+  it("releases the issue when the branch on the remote is left from an earlier attempt", async () => {
+    const world = setup();
+    const { jira, record, calls } = await runWith(world, [issue("MR-7")], {
+      raced: "stale",
+      commit: true,
+      handback: true
+    });
+    const reason = "the branch agent/MR-7-";
+    expectReleased(jira, record as RunRecord, reason);
+    expect(record?.reason).toContain(
+      "already exists on the remote with commits from an earlier attempt, last committed 2026-10-01T08:00:00.000Z"
+    );
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
+    expect(jira.comments["MR-7"].join("\n")).not.toContain("another run delivered");
+  });
+
+  it("leaves the issue alone when the older branch on the remote has an open pull request", async () => {
+    const world = setup();
+    const { jira, record, calls } = await runWith(world, [issue("MR-7")], {
+      raced: "stale",
+      branchOpen: true,
+      commit: true,
+      handback: true
+    });
+    expect(record).toMatchObject({ state: "released", pullRequests: [] });
+    expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+    expect(calls.gh.filter((args) => args[0] === "pr").map((args) => args[1])).toEqual(["list"]);
+    expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
+    expect(jira.comments["MR-7"].join("\n")).not.toContain("Released by the Globu worker");
+  });
+
+  it("leaves the issue alone when the older branch cannot be fetched", async () => {
+    const world = setup();
+    endedGit.when = (args) => args[0] === "fetch" && args.some((arg) => arg.startsWith("agent/MR-7-"));
+    endedGit.status = 128;
+    try {
+      const { jira, record } = await runWith(world, [issue("MR-7")], { raced: "stale", commit: true, handback: true });
+      expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+      expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
+    } finally {
+      endedGit.when = null;
+      endedGit.status = 3221225794;
+    }
+  });
+
+  it("leaves the issue alone when the pull requests of the older branch cannot be listed", async () => {
+    const world = setup();
+    const { jira, record } = await runWith(world, [issue("MR-7")], {
+      raced: "stale",
+      listFails: true,
+      commit: true,
+      handback: true
+    });
+    expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+    expect(jira.store.get("MR-7")).toMatchObject({ status: "Delivery", assignee: "bot" });
   });
 
   it("reconciles runs left behind by a restart", async () => {

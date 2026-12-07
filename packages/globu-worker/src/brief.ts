@@ -1,5 +1,5 @@
 import type { RefResult } from "../../globu-core/src/index.js";
-import { markToken } from "./claim.js";
+import { markToken, RELEASED } from "./claim.js";
 import { backgroundCap } from "./claude.js";
 import { type JiraBlocker, type JiraIssue, linksOf } from "./jira.js";
 
@@ -22,7 +22,6 @@ export type BriefInput = {
   followUps?: boolean;
 };
 
-const RELEASED = "Released by the Globu worker: ";
 const BASH_RE = /^Bash\((.+)\)$/;
 const REASON_LIMIT = 200;
 const UNITS: [number, string][] = [
