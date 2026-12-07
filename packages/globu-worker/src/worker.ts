@@ -148,6 +148,7 @@ export type ClaimResult = {
   tree: string | null;
   handback: string | null;
   companions: { id: string; tree: string }[];
+  model: string | null;
 };
 
 export const SEARCH_LIMIT = 50;
@@ -937,7 +938,8 @@ export async function claimIssue(deps: WorkerDeps, key: string): Promise<ClaimRe
     brief: prepared === null ? null : prepared.briefFile,
     tree: prepared === null ? null : prepared.target.tree,
     handback: prepared === null ? null : prepared.handbackFile,
-    companions: companions.map((worktree) => ({ id: worktree.shard.id, tree: worktree.tree }))
+    companions: companions.map((worktree) => ({ id: worktree.shard.id, tree: worktree.tree })),
+    model: prepared?.settings.claude.model ?? null
   };
 }
 

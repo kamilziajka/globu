@@ -1979,7 +1979,8 @@ describe("session commands", () => {
       brief: path.join(dir, "brief.md"),
       tree: path.join(dir, "tree"),
       handback: path.join(dir, "handback.md"),
-      companions: [{ id: "product", tree: path.join(dir, "companions/product") }]
+      companions: [{ id: "product", tree: path.join(dir, "companions/product") }],
+      model: null
     });
     expect(claimed.record.worktrees).toEqual([
       { shard: "backend", tree: path.join(dir, "tree"), branch: "agent/MR-7-add-the-thing", base: "origin/main" },
@@ -2027,7 +2028,7 @@ describe("session commands", () => {
     const world = setup();
     const noMarker = session(world, [issue("MR-1", { labels: [] })]);
     const claimed = await claimIssue(noMarker.worker, "MR-1");
-    expect(claimed).toMatchObject({ brief: null, tree: null, handback: null, companions: [] });
+    expect(claimed).toMatchObject({ brief: null, tree: null, handback: null, companions: [], model: null });
     expectReleased(noMarker.jira, claimed.record, "no deliverable repository marker");
     expect(noMarker.io.stdout).toContain("MR-1\treleased: no deliverable repository marker");
 
@@ -2040,6 +2041,17 @@ describe("session commands", () => {
     const failed = await claimIssue(broken.worker, "MR-3");
     expectReleased(broken.jira, failed.record, `worker error: ${world.clones.backend} has no origin/HEAD`);
     expect(fs.existsSync(path.join(failed.dir, "tree"))).toBe(false);
+  });
+
+  it("names the model the run's settings resolve to, the profile's over the shard's over the project's", async () => {
+    const world = setup();
+    world.config.defaults.claude = { model: "claude-haiku-5-5" };
+    const profiled = issue("MR-9", { labels: ["agent-eligible", "repo:backend", "model:fable"] });
+    const { worker } = session(world, [issue("MR-7"), issue("MR-8"), profiled]);
+    expect((await claimIssue(worker, "MR-7")).model).toBe("claude-haiku-5-5");
+    world.config.projects[0].worker.shards = { backend: { claude: { model: "claude-sonnet-5-5" } } };
+    expect((await claimIssue(worker, "MR-8")).model).toBe("claude-sonnet-5-5");
+    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-1");
   });
 
   it("releases a prepared run that made no commits, failed to push or was given back", async () => {
