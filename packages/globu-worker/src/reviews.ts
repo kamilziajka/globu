@@ -3,7 +3,7 @@ import type { PullRequest } from "./pulls.js";
 import type { WorkerDeps } from "./worker.js";
 
 export type InlineComment = { path: string; line: number | null; body: string };
-export type Review = { inline: InlineComment[]; summary: string | null; readTo: string };
+export type Review = { inline: InlineComment[]; comments: string[]; readTo: string };
 export type RawInline = {
   id: number;
   inReplyTo: number | null;
@@ -40,12 +40,10 @@ export function unanswered(inline: RawInline[], comments: RawComment[]): Review 
   const open = inline.filter(
     (comment) => comment.inReplyTo === null && !replied.has(comment.id) && comment.created > answered
   );
-  const summary = comments
-    .filter((comment) => comment.created > answered && !WORKER_COMMENTS.test(comment.body))
-    .at(-1);
+  const unread = comments.filter((comment) => comment.created > answered && !WORKER_COMMENTS.test(comment.body));
   return {
     inline: open.map(({ path, line, body }) => ({ path, line, body })),
-    summary: summary?.body ?? null,
+    comments: unread.map((comment) => comment.body),
     readTo: latest([...inline, ...comments].map((comment) => comment.created))
   };
 }
@@ -110,9 +108,9 @@ export function reviewBrief({ pull, review, conflicted, original, handbackFile, 
     "## Inline comments",
     "",
     ...inline,
-    "## Summary comment",
+    "## Conversation comments",
     "",
-    review.summary === null ? "none" : quoted(review.summary),
+    review.comments.length === 0 ? "none" : review.comments.map(quoted).join("\n\n---\n\n"),
     "",
     "## The original run",
     "",

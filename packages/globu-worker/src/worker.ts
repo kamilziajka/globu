@@ -1474,7 +1474,7 @@ async function attemptRepair(
   return null;
 }
 
-type Reviewed = { problem: string | null; handback: string | null };
+type Reviewed = { problem: string | null; handback: string };
 
 async function attemptReview(
   deps: WorkerDeps,
@@ -1491,7 +1491,7 @@ async function attemptReview(
   const tree = checkoutPull(deps, record, dir, shard, pull, worktrees, settings);
   const conflicted = settleStampConflicts(tree, settings);
   const failedSetup = await runSetup(deps, record, worktrees, settings);
-  if (failedSetup !== null) return { problem: failedSetup, handback: null };
+  if (failedSetup !== null) return { problem: failedSetup, handback: "" };
   const briefFile = path.join(dir, "brief.md");
   const handbackFile = path.join(dir, "handback.md");
   const rules = [
@@ -1502,8 +1502,8 @@ async function attemptReview(
   const outcome = await runClaude(deps, record, dir, tree, reviewPrompt(briefFile, handbackFile), settings, []);
   const handback = readHandback(handbackFile);
   const problem = unfinished(record, tree, outcome, settings);
-  if (problem !== null) return { problem, handback };
-  if (handback === null) return { problem: "the review run wrote no handback", handback };
+  if (problem !== null) return { problem, handback: "" };
+  if (handback === null) return { problem: "the review run wrote no handback", handback: "" };
   if (commitsOn(worktrees[0]) > 0) pushPull(deps, record, dir, worktrees[0], token);
   return { problem: null, handback };
 }
@@ -1594,10 +1594,6 @@ function childRun(
   return { record, dir, attempt };
 }
 
-function reviewComment(handback: string | null, run: string): string {
-  return handback === null ? run : `${handback}\n\n---\n\n${run}`;
-}
-
 export async function reviewPullRequest(
   deps: WorkerDeps,
   url: string,
@@ -1612,7 +1608,7 @@ export async function reviewPullRequest(
   const pull = await readPullRequest(deps, url, token);
   if (pull.state !== "OPEN") throw new Error(`${url} is ${pull.state.toLowerCase()}, only an open one can be reviewed`);
   const review = await readReview(deps, url, token);
-  if (review.inline.length === 0 && review.summary === null) {
+  if (review.inline.length === 0 && review.comments.length === 0) {
     deps.io.out(`${original.record.key}\tno review comments to answer on ${url}`);
     return null;
   }
@@ -1624,7 +1620,7 @@ export async function reviewPullRequest(
   try {
     reviewed = await attemptReview(deps, record, dir, shard, pull, review, original.dir, worktrees, token, settings);
   } catch (err) {
-    reviewed = { problem: failureOf(record, err), handback: null };
+    reviewed = { problem: failureOf(record, err), handback: "" };
   } finally {
     discard(dir, worktrees);
   }
@@ -1635,14 +1631,14 @@ export async function reviewPullRequest(
     record.state = "handed-back";
     emitFor(deps, record, "reviewed", { pullRequest: url });
     await deliver(deps, dir, record, [
-      { on: "pull", target: url, body: `${reviewedMark(review.readTo)}\n\n${reviewComment(handback, run)}` },
-      { on: "issue", target: record.key, body: `Acted on the review of ${url}.\n\n${reviewComment(handback, run)}` }
+      { on: "pull", target: url, body: `${reviewedMark(review.readTo)}\n\n${handback}\n\n---\n\n${run}` },
+      { on: "issue", target: record.key, body: `Acted on the review of ${url}.\n\n${handback}\n\n---\n\n${run}` }
     ]);
   } else {
     record.state = "released";
     record.reason = problem;
     emitFor(deps, record, "review-failed", { pullRequest: url, reason: problem });
-    const body = `The Globu worker could not act on the review of ${url}: ${problem}. Its findings are still open.\n\n${reviewComment(handback, run)}`;
+    const body = `The Globu worker could not act on the review of ${url}: ${problem}. Nothing was pushed and its findings are still open.\n\n${run}`;
     await deliver(deps, dir, record, [
       { on: "pull", target: url, body },
       { on: "issue", target: record.key, body }

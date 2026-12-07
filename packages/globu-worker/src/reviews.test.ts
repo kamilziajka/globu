@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { PullRequest } from "./pulls.js";
 import { commentsPath, reviewBrief, reviewedMark, unanswered } from "./reviews.js";
 
 describe("review comments", () => {
@@ -11,7 +12,7 @@ describe("review comments", () => {
     );
   });
 
-  it("lists the conflicted files and says none where a review has no inline comment or no summary", () => {
+  it("lists the conflicted files and says none where a review has no inline comment or no conversation comment", () => {
     const pull = {
       url: "https://github.com/acme/backend/pull/12",
       number: 12,
@@ -25,14 +26,14 @@ describe("review comments", () => {
     };
     const brief = reviewBrief({
       pull,
-      review: { inline: [], summary: null, readTo: "" },
+      review: { inline: [], comments: [], readTo: "" },
       conflicted: ["src/x.ts"],
       original: "/runs/MR-7",
       handbackFile: "/runs/MR-7-review/handback.md",
       rules: ["Bash runs only..."]
     });
     expect(brief).toContain(
-      "## Conflicted files\n\n- src/x.ts\n\n## Inline comments\n\nnone\n\n## Summary comment\n\nnone\n"
+      "## Conflicted files\n\n- src/x.ts\n\n## Inline comments\n\nnone\n\n## Conversation comments\n\nnone\n"
     );
     expect(brief).toContain("Write the handback to `/runs/MR-7-review/handback.md`");
   });
@@ -49,9 +50,29 @@ describe("review comments", () => {
     ];
     expect(unanswered(inline, comments)).toEqual({
       inline: [{ path: "b.ts", line: null, body: "new" }],
-      summary: "summary",
+      comments: ["summary"],
       readTo: "2026-11-13T11:00:00Z"
     });
+  });
+
+  it("keeps every conversation comment nobody answered, in order, and quotes each in the brief", () => {
+    const comments = [
+      { body: "Please also rename y.", created: "2026-11-13T09:10:00Z" },
+      { body: "## Review\n\nOne finding.", created: "2026-11-13T09:20:00Z" }
+    ];
+    const review = unanswered([], comments);
+    expect(review.comments).toEqual(["Please also rename y.", "## Review\n\nOne finding."]);
+    const brief = reviewBrief({
+      pull: { url: "https://github.com/acme/backend/pull/12", head: "agent/MR-7", base: "main" } as PullRequest,
+      review,
+      conflicted: [],
+      original: "/runs/MR-7",
+      handbackFile: "/runs/MR-7-review/handback.md",
+      rules: []
+    });
+    expect(brief).toContain(
+      "## Conversation comments\n\n> Please also rename y.\n\n---\n\n> ## Review\n>\n> One finding.\n"
+    );
   });
 
   it("keeps a comment written while a review run was working, before its marker", () => {
@@ -66,7 +87,7 @@ describe("review comments", () => {
     ];
     expect(unanswered(inline, comments)).toEqual({
       inline: [{ path: "b.ts", line: 4, body: "during" }],
-      summary: "summary during the run",
+      comments: ["summary during the run"],
       readTo: "2026-11-13T10:00:00Z"
     });
   });
