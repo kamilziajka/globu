@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { stopOnGitError } from "../../globu-core/src/git.js";
 import { loadManifest, register, saveManifest, updateShard } from "../../globu-core/src/index.js";
 import { baseIndex, captureIo, git, initRepo, tempDir, write } from "../../testing/index.js";
+import { markToken } from "./claim.js";
 import { loadWorkerConfig, type WorkerConfig } from "./config.js";
 import { memorySequence, setSequence, subscribe, type WorkerEvent } from "./events.js";
 import { MachineProblem, type Runner } from "./exec.js";
@@ -154,6 +155,7 @@ function issue(key: string, overrides: Partial<JiraIssue> = {}): JiraIssue {
 type FakeJira = JiraClient & {
   store: Map<string, JiraIssue>;
   comments: Record<string, string[]>;
+  marks: Record<string, string[]>;
   links: Record<string, string[]>;
   transitions: string[];
   created: NewIssue[];
@@ -165,6 +167,8 @@ type FakeOptions = { stolen?: string[]; failTransition?: boolean; failCreate?: s
 function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
   const store = new Map(issues.map((entry) => [entry.key, structuredClone(entry)]));
   const comments: Record<string, string[]> = {};
+  const marks: Record<string, string[]> = {};
+  let posted = 0;
   const links: Record<string, string[]> = {};
   const transitions: string[] = [];
   const created: NewIssue[] = [];
@@ -177,6 +181,7 @@ function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
   return {
     store,
     comments,
+    marks,
     links,
     transitions,
     created,
@@ -198,7 +203,11 @@ function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
       if (options.failHandback && body.includes("Pull requests:")) {
         throw new Error(`Jira POST /issue/${key}/comment failed: 500`);
       }
-      comments[key] = [...(comments[key] ?? []), body];
+      posted += 1;
+      const created = new Date(NOW.getTime() + posted * 1000).toISOString().replace("Z", "+0000");
+      store.get(key)?.comments.push({ author: "Bot", created, body });
+      if (markToken(body) === null) comments[key] = [...(comments[key] ?? []), body];
+      else marks[key] = [...(marks[key] ?? []), body];
     },
     addLabel: async (key, label) => {
       get(key).labels.push(label);
@@ -230,6 +239,7 @@ function fakeJira(issues: JiraIssue[], options: FakeOptions = {}): FakeJira {
 type Script = {
   noIdentity?: boolean;
   commit?: boolean;
+  raced?: boolean;
   companionCommit?: boolean;
   handback?: boolean | string;
   stream?: string;
@@ -319,6 +329,13 @@ function fakeRunner(script: Script, calls: Calls): Runner {
     }
     calls.claude.push({ args, cwd, env: options.env as NodeJS.ProcessEnv });
     const runDir = args[args.indexOf("--add-dir") + 1];
+    if (script.raced) {
+      const branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+      git(cwd, "checkout", "-q", "-b", "other-run");
+      commitIn(cwd, "src/other.ts");
+      git(cwd, "push", "-q", "origin", `other-run:${branch}`);
+      git(cwd, "checkout", "-q", branch);
+    }
     if (script.commit) commitIn(cwd, "src/new.ts");
     if (script.companionCommit) commitIn(path.join(runDir, "companions/product"), "docs/new.md");
     if (script.handback) {
@@ -1285,7 +1302,7 @@ describe("once", () => {
     );
     expect(labelled.record).toMatchObject({ state: "handed-back", profile: "fable" });
     const args = labelled.calls.claude[0].args.join(" ");
-    expect(args).toContain("--model claude-fable-5-1");
+    expect(args).toContain("--model claude-fable-5-2");
     expect(args).toContain("--max-budget-usd 5");
 
     const plain = await runWith(world, [issue("MR-2")], { commit: true, handback: true }, { issue: "MR-2" });
@@ -1689,8 +1706,10 @@ describe("once", () => {
   it("keeps a release comment Jira refuses and posts it on a later cycle", async () => {
     const world = setup();
     const jira = fakeJira([issue("MR-1", { labels: [] })]);
-    jira.comment = async () => {
-      throw new Error("Jira is down");
+    const post = jira.comment;
+    jira.comment = async (key, body) => {
+      if (markToken(body) === null) throw new Error("Jira is down");
+      await post(key, body);
     };
     const { worker, io } = deps(world, jira, fakeRunner({}, { gh: [], claude: [] }));
     const record = (await once(worker)).runs[0];
@@ -1722,6 +1741,83 @@ describe("once", () => {
     );
     expect(named.result.plan.map((entry) => entry.key)).toEqual(["MR-2"]);
     expect(named.jira.transitions).toEqual(["MR-2 -> Ready for delivery"]);
+  });
+
+  it("lets exactly one of two workers on the same account run an issue both polled before either claimed", async () => {
+    const world = setup();
+    const jira = fakeJira([issue("MR-7")]);
+    const read = jira.issue;
+    const post = jira.comment;
+    let polls = 0;
+    let open = () => {};
+    const bothPolled = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const shared: FakeJira = {
+      ...jira,
+      issue: async (key) => {
+        polls += 1;
+        if (polls === 2) open();
+        return await read(key);
+      },
+      comment: async (key, body) => {
+        await bothPolled;
+        await post(key, body);
+      }
+    };
+    const calls = [
+      { gh: [], claude: [] },
+      { gh: [], claude: [] }
+    ];
+    const results = await Promise.all(
+      calls.map((made) => once(deps(world, shared, fakeRunner({ commit: true, handback: true }, made)).worker))
+    );
+    expect(results.map((result) => result.plan[0].action)).toEqual(["claimed", "skipped, claimed by someone else"]);
+    expect(calls.map((made) => made.claude.length)).toEqual([1, 0]);
+    expect(results[1].runs).toEqual([]);
+    expect(jira.marks["MR-7"]).toHaveLength(2);
+    expect(jira.store.get("MR-7")).toMatchObject({
+      status: "Delivery",
+      assignee: "bot",
+      labels: ["agent-eligible", "repo:backend"]
+    });
+    expect(jira.transitions).toEqual(["MR-7 -> Delivery"]);
+    expect(jira.comments["MR-7"]).toHaveLength(1);
+    expect(results[0].runs[0].state).toBe("handed-back");
+  });
+
+  it("leaves the issue alone when another run already pushed to the branch", async () => {
+    const world = setup();
+    const { jira, record, calls } = await runWith(world, [issue("MR-7")], {
+      raced: true,
+      commit: true,
+      handback: true
+    });
+    expect(record).toMatchObject({ state: "released", pullRequests: [] });
+    expect(record?.reason).toMatch(/^another run delivered to the branch agent\/MR-7-/);
+    expect(calls.gh.filter((args) => args[0] === "pr")).toEqual([]);
+    expect(jira.store.get("MR-7")).toMatchObject({
+      status: "Delivery",
+      assignee: "bot",
+      labels: ["agent-eligible", "repo:backend"]
+    });
+    expect(jira.transitions).toEqual(["MR-7 -> Delivery"]);
+    expect(jira.comments["MR-7"]).toEqual([
+      expect.stringContaining(
+        "The Globu worker did not deliver this run: another run delivered to the same branch, `agent/MR-7-"
+      )
+    ]);
+    expect(jira.comments["MR-7"][0]).toContain("The issue's status, assignee and labels are left as they are.");
+
+    endedGit.when = (args) => args.includes("push");
+    endedGit.status = 128;
+    try {
+      const failed = await runWith(world, [issue("MR-8")], { commit: true, handback: true });
+      expectReleased(failed.jira, failed.record as RunRecord, "worker error: Command failed: git");
+    } finally {
+      endedGit.when = null;
+      endedGit.status = 3221225794;
+    }
   });
 
   it("reconciles runs left behind by a restart", async () => {
@@ -2165,7 +2261,7 @@ describe("session commands", () => {
     expect((await claimIssue(worker, "MR-7")).model).toBe("claude-haiku-5-5");
     world.config.projects[0].worker.shards = { backend: { claude: { model: "claude-sonnet-5-5" } } };
     expect((await claimIssue(worker, "MR-8")).model).toBe("claude-sonnet-5-5");
-    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-1");
+    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-2");
   });
 
   it("releases a prepared run that made no commits, failed to push or was given back", async () => {

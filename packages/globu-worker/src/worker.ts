@@ -13,6 +13,7 @@ import {
   sameRepo
 } from "../../globu-core/src/index.js";
 import { type Blocker, backgroundRules, bashRules, renderBrief } from "./brief.js";
+import { claimMark, firstClaim } from "./claim.js";
 import {
   backgroundEnv,
   type ClaudeSummary,
@@ -437,9 +438,28 @@ async function release(
   return record;
 }
 
-async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser): Promise<boolean> {
+async function standDown(deps: WorkerDeps, record: RunRecord, taken: BranchTaken): Promise<RunRecord> {
+  record.state = "released";
+  record.reason = taken.message;
+  endRun(record, deps.now());
+  const event = emitFor(deps, record, "released", withModel(record, { reason: taken.message, environment: false }));
+  const body = `The Globu worker did not deliver this run: another run delivered to the same branch, \`${taken.branch}\`, first. The issue's status, assignee and labels are left as they are.\n\n${footer(record, deps.now())}`;
+  await postComments(deps, record, [{ on: "issue", target: record.key, body }]);
+  await tell(deps, record, event);
+  return record;
+}
+
+async function failed(deps: WorkerDeps, record: RunRecord, err: unknown): Promise<RunRecord> {
+  if (err instanceof BranchTaken) return await standDown(deps, record, err);
+  return await release(deps, record, failureOf(record, err));
+}
+
+async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser, run: string): Promise<boolean> {
   const { jira, config } = deps;
   const { claimed } = statusesOf(config, issue.key);
+  const mark = claimMark(run);
+  await jira.comment(issue.key, mark.body);
+  if (!firstClaim((await jira.issue(issue.key)).comments, mark.token)) return false;
   await jira.assign(issue.key, me.accountId);
   if (!sameStatus(issue, claimed)) await jira.transitionTo(issue.key, claimed);
   const after = await jira.issue(issue.key);
@@ -505,6 +525,17 @@ export function authorEnv({ author }: Settings["git"]): NodeJS.ProcessEnv {
   };
 }
 
+const REJECTED = /\[rejected\].*\((fetch first|non-fast-forward)\)/;
+
+export class BranchTaken extends Error {
+  readonly branch: string;
+
+  constructor(branch: string) {
+    super(`another run delivered to the branch ${branch}`);
+    this.branch = branch;
+  }
+}
+
 export async function openPullRequest(
   deps: WorkerDeps,
   worktree: Worktree,
@@ -513,10 +544,15 @@ export async function openPullRequest(
   token: string,
   github: Settings["github"]
 ): Promise<string> {
-  git(
-    [...gitAuthArgs(worktree.shard.source.repo, { token }), "push", "--quiet", "-u", "origin", worktree.branch],
-    worktree.tree
-  );
+  try {
+    git(
+      [...gitAuthArgs(worktree.shard.source.repo, { token }), "push", "--quiet", "-u", "origin", worktree.branch],
+      worktree.tree
+    );
+  } catch (err) {
+    const stderr = `${(err as { stderr?: unknown }).stderr}`;
+    throw REJECTED.test(stderr) ? new BranchTaken(worktree.branch) : err;
+  }
   worktree.pushed = true;
   const args = [
     "pr",
@@ -977,7 +1013,7 @@ async function runOne(deps: WorkerDeps, candidate: Claimed, record: RunRecord, d
     const outcome = await execute(deps, prepared);
     return await conclude(deps, prepared, outcome);
   } catch (err) {
-    return await release(deps, record, failureOf(record, err));
+    return await failed(deps, record, err);
   } finally {
     discard(dir, worktrees);
     persist(deps, dir, record);
@@ -1009,8 +1045,8 @@ export async function claimIssue(deps: WorkerDeps, key: string): Promise<ClaimRe
   if (project === null) throw new Error(`no project this worker serves has the Jira key ${projectOf(key)}`);
   const unusable = sessionProblem(deps, project) ?? (await sessionIdentityProblem(deps, project));
   if (unusable !== null) throw new Error(unusable);
-  if (!(await claim(deps, issue, me))) throw new Error(`${key} is claimed by someone else`);
   const record = newRun(key, deps.now(), identity, "session");
+  if (!(await claim(deps, issue, me, record.id))) throw new Error(`${key} is claimed by someone else`);
   const dir = path.join(runsDir(home), record.id);
   const worktrees: Worktree[] = [];
   let prepared: Prepared | null = null;
@@ -1059,7 +1095,7 @@ export async function finishRun(deps: WorkerDeps, id: string, model?: string): P
   try {
     await conclude(deps, prepared, null);
   } catch (err) {
-    await release(deps, record, failureOf(record, err));
+    await failed(deps, record, err);
   } finally {
     discard(dir, worktrees);
     persist(deps, dir, record);
@@ -1608,7 +1644,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
       ? prioritized(await jira.search(searchJql(config), SEARCH_LIMIT), config.jira.priorityLabel)
       : [options.issue];
   say("cycle", { dryRun, eligible: keys });
-  const picked: Claimed[] = [];
+  const picked: (Claimed & { record: RunRecord })[] = [];
   const plan: PlanEntry[] = [];
   const stored = loadRuns(home);
   for (const key of keys) {
@@ -1644,12 +1680,15 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         say("waiting", { key, on: held });
       } else if (dryRun) {
         entry.action = dryRunAction(config, candidate);
-      } else if (await claim(deps, issue, me)) {
-        entry.action = "claimed";
-        say("claimed", { key });
-        picked.push({ ...candidate, project });
       } else {
-        entry.action = "skipped, claimed by someone else";
+        const record = newRun(key, deps.now(), identity);
+        if (await claim(deps, issue, me, record.id)) {
+          entry.action = "claimed";
+          say("claimed", { key });
+          picked.push({ ...candidate, project, record });
+        } else {
+          entry.action = "skipped, claimed by someone else";
+        }
       }
     }
   }
@@ -1665,10 +1704,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
   const runs = await settlingMeanwhile(
     deps,
     Promise.all(
-      picked.map((candidate) => {
-        const record = newRun(candidate.issue.key, deps.now(), identity);
-        return runOne(deps, candidate, record, path.join(runsDir(home), record.id));
-      })
+      picked.map(({ record, ...candidate }) => runOne(deps, candidate, record, path.join(runsDir(home), record.id)))
     )
   );
   for (const record of runs) io.out(describe(record));
