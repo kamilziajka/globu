@@ -156,21 +156,24 @@ shards:
 ${author ? "git:\n  author:\n    name: Agent\n    email: agent@acme.example\n" : ""}${extra}`;
 }
 
+type Docs = { start: string; branch: string; base: string };
+
 function world(
-  options: { base?: string; branch?: string; branchFile?: string; extra?: string; author?: boolean } = {}
+  options: { base?: string; branch?: string; branchFile?: string; extra?: string; author?: boolean; doc?: Docs } = {}
 ) {
   const root = tempDir();
   const home = process.env.GLOBU_HOME as string;
-  const remote = initRepo(path.join(root, "remotes/backend"), { "src/x.ts": "export const x = 1;\n" });
+  const start: Record<string, string> = options.doc === undefined ? {} : { "docs/a.md": options.doc.start };
+  const remote = initRepo(path.join(root, "remotes/backend"), { "src/x.ts": "export const x = 1;\n", ...start });
   git(remote, "checkout", "-q", "-b", BRANCH);
   write(remote, options.branchFile ?? "src/x.ts", options.branch ?? "export const x = 2;\n");
+  if (options.doc !== undefined) write(remote, "docs/a.md", options.doc.branch);
   git(remote, "add", "-A");
   git(remote, "commit", "-qm", "MR-7 change x");
   git(remote, "checkout", "-q", "main");
-  if (options.base !== undefined) {
-    write(remote, "src/x.ts", options.base);
-    git(remote, "commit", "-qam", "move the base");
-  }
+  if (options.base !== undefined) write(remote, "src/x.ts", options.base);
+  if (options.doc !== undefined) write(remote, "docs/a.md", options.doc.base);
+  if (options.base !== undefined || options.doc !== undefined) git(remote, "commit", "-qam", "move the base");
   register({ locator: `file://${remote}`, cwd: root, dest: path.join(home, "work/backend") });
   const url = `file://${remote.replaceAll("\\", "/")}/pull/7`;
   const original = newRun("MR-7", new Date("2026-11-13T10:00:00.000Z"), { jira: "Bot", github: "octocat" });
@@ -335,6 +338,65 @@ describe("following pull requests", () => {
     expect(record.state).toBe("handed-back");
     expect(calls.claude).toEqual([]);
     expect(git(setup.remote, "show", `${BRANCH}:src/x.ts`)).toContain("export const y = 1;");
+  });
+
+  function stamped(at: string, first = "one", last = "three", type = "concept"): string {
+    const stamp = `generated: { by: "globu/1.4.0", at: ${at} }`;
+    return ["---", `type: ${type}`, stamp, "---", "# Doc", "", first, "", "two", "", last, ""].join("\n");
+  }
+
+  const STAMPS: Docs = {
+    start: stamped("2026-12-01T00:00:00Z"),
+    branch: stamped("2026-12-07T10:00:00Z", "one", "three, branch"),
+    base: stamped("2026-12-07T22:00:00Z", "one, base")
+  };
+
+  it("settles a conflict on a generated stamp by keeping the later one and pushes the merge without Claude", async () => {
+    const setup = world({ branchFile: "src/z.ts", branch: "z\n", doc: STAMPS });
+    const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) } });
+    const record = (await once(worker, { repair: setup.url })).runs[0];
+    expect(record.state).toBe("handed-back");
+    expect(calls.claude).toEqual([]);
+    expect(git(setup.remote, "rev-list", "--parents", "-n", "1", BRANCH).split(" ")).toHaveLength(3);
+    expect(git(setup.remote, "show", `${BRANCH}:docs/a.md`)).toBe(
+      stamped("2026-12-07T22:00:00Z", "one, base", "three, branch").trimEnd()
+    );
+    expect(git(setup.remote, "log", "-1", "--format=%an", BRANCH)).toBe("Agent");
+  });
+
+  it("settles the stamp and gives Claude only the files still in conflict", async () => {
+    const setup = world({ base: "export const x = 9;\n", doc: STAMPS });
+    const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, claude: "resolve" });
+    const record = (await once(worker, { repair: setup.url })).runs[0];
+    expect(record.state).toBe("handed-back");
+    expect(calls.claude).toHaveLength(1);
+    const brief = fs.readFileSync(path.join(setup.home, "runs", record.id, "brief.md"), "utf8");
+    expect(brief).toContain("## Conflicted files\n\n- src/x.ts\n\n## Failing checks");
+    expect(git(setup.remote, "show", `${BRANCH}:docs/a.md`)).toContain("at: 2026-12-07T22:00:00Z");
+  });
+
+  it("leaves a conflict hunk with more than the stamp line to Claude", async () => {
+    const setup = world({
+      branchFile: "src/z.ts",
+      branch: "z\n",
+      doc: { ...STAMPS, base: stamped("2026-12-07T22:00:00Z", "one, base", "three", "guide") }
+    });
+    const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) } });
+    const record = (await once(worker, { repair: setup.url })).runs[0];
+    expect(record).toMatchObject({ state: "released", reason: "conflicts are left unresolved" });
+    expect(calls.claude).toHaveLength(1);
+    const brief = fs.readFileSync(path.join(setup.home, "runs", record.id, "brief.md"), "utf8");
+    expect(brief).toContain("## Conflicted files\n\n- docs/a.md\n\n## Failing checks");
+  });
+
+  it("settles a conflict on a generated stamp before a review run and pushes the merge", async () => {
+    const setup = world({ branchFile: "src/z.ts", branch: "z\n", doc: STAMPS });
+    const { worker } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, inline: [FINDING], claude: "judge" });
+    const record = (await once(worker, { review: setup.url })).runs[0];
+    expect(record.state).toBe("handed-back");
+    const brief = fs.readFileSync(path.join(setup.home, "runs", record.id, "brief.md"), "utf8");
+    expect(brief).toContain("## Conflicted files\n\nnone");
+    expect(git(setup.remote, "show", `${BRANCH}:docs/a.md`)).toContain("at: 2026-12-07T22:00:00Z");
   });
 
   it("runs the setup commands and Claude for failing checks", async () => {
