@@ -31,7 +31,7 @@ function envCredentials(base: string): GitCredentials | null {
 
 export type GitEnv = Record<string, string>;
 
-export function gitAuthEnv(repo: string | null, given?: GitCredentials): GitEnv {
+export function gitAuthEnv(repo: string | null, given?: GitCredentials, base: NodeJS.ProcessEnv = process.env): GitEnv {
   if (repo === null) return {};
   const target = httpTarget(repo);
   if (target === null) return {};
@@ -43,10 +43,11 @@ export function gitAuthEnv(repo: string | null, given?: GitCredentials): GitEnv 
     [`http.${target.base}.extraheader`, header],
     ...target.sshPrefixes.map((prefix): [string, string] => [`url.${target.base}.insteadOf`, prefix])
   ];
-  const env: GitEnv = { GIT_CONFIG_COUNT: String(entries.length) };
+  const first = Number(base.GIT_CONFIG_COUNT ?? 0);
+  const env: GitEnv = { GIT_CONFIG_COUNT: String(first + entries.length) };
   entries.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
+    env[`GIT_CONFIG_KEY_${first + index}`] = key;
+    env[`GIT_CONFIG_VALUE_${first + index}`] = value;
   });
   return env;
 }

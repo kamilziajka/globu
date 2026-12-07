@@ -23,8 +23,9 @@ afterEach(async () => {
   server = null;
 });
 
-function env(): NodeJS.ProcessEnv {
+function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
+    ...extra,
     GLOBU_HOME: process.env.GLOBU_HOME,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
@@ -185,6 +186,31 @@ describe("a failed git command that carried the worker's GitHub token", () => {
     expect(logs).toContain('"type":"released"');
     expect(server?.requests().some((line) => line.endsWith(HEADER))).toBe(true);
     expect(leaks([io.stdout, io.stderr, run, logs, ...jira.comments, ...(await diagnostics())])).toEqual([]);
+  });
+
+  it("redacts the basic auth form of the git token for GLOBU_GIT_USER in a release reason", async () => {
+    const user = Buffer.from(`oauth2:${TOKEN}`).toString("base64");
+    registerServed(await serveBackend(`Basic ${user}`));
+    const jira = recordingJira();
+    const failing: Runner = async (command, args, options = {}) => {
+      if (command === "git") return spawnRunner(command, args, options);
+      if (command === "claude" && options.stdoutFile !== undefined) {
+        fs.appendFileSync(options.stdoutFile, `${INIT}\n`);
+        return { code: 1, stdout: "", stderr: `sent ${user}`, timedOut: false };
+      }
+      return { code: 0, stdout: command === "gh" ? "octocat\n" : "", stderr: "", timedOut: false };
+    };
+    const io = captureIo(tempDir());
+    const signals = new EventEmitter();
+    const extra = { GLOBU_GIT_USER: "oauth2" };
+    await workerMain(["once", "--issue", "MR-1"], io, env(extra), { signals, jira, run: failing });
+    const record = filesUnder(path.join(process.env.GLOBU_HOME as string, "runs")).find(
+      (file) => path.basename(file) === "run.json"
+    ) as string;
+    const reason = JSON.parse(fs.readFileSync(record, "utf8")).reason;
+    expect(reason).toBe("the run made no commits, claude exited with 1: sent [redacted]");
+    expect(server?.requests().some((line) => line.endsWith(`Basic ${user}`))).toBe(true);
+    expect([io.stdout, ...jira.comments].filter((text) => text.includes(user))).toEqual([]);
   });
 
   it("keeps the token out of stderr, the log and the diagnostics when the clone of a shard fails", async () => {
