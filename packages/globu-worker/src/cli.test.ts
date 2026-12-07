@@ -340,6 +340,32 @@ describe("globu-worker", () => {
     expect(sessionDelegate.stderr).toContain(`no worker configuration at ${path.join(sessionHome, "worker.yaml")}`);
   });
 
+  it("files the issues of a plan, in the worker's home or the session's", async () => {
+    const root = prepare();
+    const plan = {
+      project: "MR",
+      issueType: "Task",
+      issues: [{ summary: "Add it", description: "Add it.", repo: "backend" }]
+    };
+    const first = write(root, "first.json", JSON.stringify(plan));
+    const filed = captureIo(root);
+    expect(await workerMain(["file", first], filed, env(), { ...quiet(), jira: idleJira() })).toBe(0);
+    expect(filed.stdout).toBe("MR-100\tfiled: Add it\n");
+    const second = write(root, "second.json", JSON.stringify(plan));
+    const filedJson = captureIo(root);
+    expect(await workerMain(["file", second, "--json"], filedJson, env(), { ...quiet(), jira: idleJira() })).toBe(0);
+    expect(JSON.parse(filedJson.stdout.slice(filedJson.stdout.indexOf("{"))).issues[0]).toMatchObject({
+      key: "MR-100",
+      shard: "backend"
+    });
+    const elsewhere = { ...env(), GLOBU_HOME: tempDir() };
+    const session = captureIo(root);
+    expect(await workerMain(["file", first, "--session"], session, elsewhere, { ...quiet(), jira: idleJira() })).toBe(
+      1
+    );
+    expect(session.stderr).toContain("no worker configuration at");
+  });
+
   it("logs at the level of the flag, the environment or info, and refuses an unknown one", async () => {
     const root = prepare();
     const home = process.env.GLOBU_HOME as string;
@@ -694,6 +720,19 @@ describe("globu-worker", () => {
     const until = ["events", "--follow", "--issue", "MR-7", "--until", "claimed"];
     expect(await workerMain(until, chosen, bare, { ...quiet(), now })).toBe(0);
     expect(chosen.stdout).toBe(`2 ${STAMP} MR-7 claimed\n`);
+    const set = captureIo(cwd);
+    const both = ["events", "--follow", "--since", "1", "--issue", "MR-7, MR-8,MR-7"];
+    expect(await workerMain(both, set, bare, { ...quiet(), now })).toBe(10);
+    expect(set.stdout).toBe(
+      [
+        `2 ${STAMP} MR-7 claimed`,
+        `3 ${STAMP} MR-8 claimed`,
+        `4 ${STAMP} MR-7 released reason="no commits"`,
+        "MR-7 released: no commits",
+        "MR-8 running",
+        ""
+      ].join("\n")
+    );
 
     const signals = new EventEmitter();
     const stopped = captureIo(cwd);
@@ -717,6 +756,8 @@ describe("globu-worker", () => {
     expect(refused.stderr).toContain('unknown event type "done"');
     expect(await workerMain(["events", "--since", "x"], refused, bare, quiet())).toBe(1);
     expect(refused.stderr).toContain('invalid sequence number "x"');
+    expect(await workerMain(["events", "--issue", " ,"], refused, bare, quiet())).toBe(1);
+    expect(refused.stderr).toContain('no issue key in " ,"');
   });
 
   it("loops until a signal arrives, during a cycle or during the pause", async () => {

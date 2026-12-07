@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Plugin skills"
-description: "The nine skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
-generated: { by: "globu/1.4.0", at: 2026-12-07T15:24:53Z }
+description: "The ten skills of the globu plugin: what each does, what makes Claude pick it, what it runs, what it changes and what it never does."
+generated: { by: "globu/1.4.0", at: 2026-12-07T16:09:26Z }
 ---
 
 # Plugin skills
 
-The `globu` plugin ships nine skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and six are about Jira issues. The knowledge skills and the two issue checks call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills and `issue-supervise` call the `globu-worker` binary, which has to be on the PATH or named by the user.
+The `globu` plugin ships ten skills. Each is a `SKILL.md` under `plugins/globu/skills/<name>`, invoked as `/globu:<name>` or picked by Claude when a request matches its description. Three are about knowledge bases and seven are about Jira issues. The knowledge skills, the two issue checks and `issue-plan` call the `globu` CLI that the plugin installs under `node_modules/@kazet/globu`, so they run the released CLI unless the plugin is loaded from a checkout with `--plugin-dir`, in which case the build links the working tree. The two session skills, `issue-plan` and `issue-supervise` call the `globu-worker` binary, which has to be on the PATH or named by the user.
 
 | Skill | One line |
 |---|---|
@@ -16,10 +16,11 @@ The `globu` plugin ships nine skills. Each is a `SKILL.md` under `plugins/globu/
 | `update-knowledge` | Write what a session learned to the right base or shard |
 | `issue-check` | Check that every reference in a Jira issue resolves to a real file |
 | `issue-fix` | Run that check and correct the broken references in the issue |
+| `issue-plan` | Turn an agreed plan into checked issues with markers and blocking links, filed on a yes, and offer to delegate them |
 | `issue-deliver` | Implement an issue from a brief in a prepared worktree and write a handback |
 | `issue-work` | Take one issue in this session: claim, implement with the person watching, hand back on a yes |
 | `issue-watch` | Watch the manifest's projects from this session: poll, claim up to the cap, one subagent per issue, finish each |
-| `issue-supervise` | Delegate issues through Jira to a worker on another machine and wait for each run over SSH |
+| `issue-supervise` | Delegate issues through Jira to a worker, on another machine or on this one, and wait for each run |
 
 ## setup-knowledge-base
 
@@ -51,6 +52,14 @@ Runs the `issue-check` analysis and then repairs what it can, in the issue. Clau
 
 A reference that moved is replaced with the path that is on the default branch, from the rename candidate when there is one, otherwise from a choice the user makes among the candidates or a search across every registered shard. A file that exists only in a worktree or is unpushed is reported as the doc's problem, not the issue's. It shows the exact edit as a table and writes the description back with the Atlassian MCP server only after the user says yes, in HTML so formatting and media survive, and then checks the issue again. Comments are never edited; broken refs in them become one proposed comment. It never changes the issue's status and never edits or pushes a shard. On an issue whose status category is Done it asks before proposing anything.
 
+## issue-plan
+
+Turns a plan the user and the session agreed on into Jira issues that a [globu-worker](./worker.md) delivers in order. Claude picks it when the user asks to turn a plan into issues, to create the issues for a plan, or to plan and delegate work. Building the plan stays with the session and the user; epics, sprints, estimates and assignees are left out.
+
+It finds the plan's project in the manifest, which must have a Jira key, and reads the project's own issue format from the target repository's instructions and knowledge bases, the same places a run reads for its [follow-ups](./worker.md#follow-up-issues). It drafts one issue per piece that can be delivered and merged on its own, in one shard: a summary, a description in that format with acceptance criteria, references as `<shard-id>/<path>` or paths in the target shard, the shard of the repository marker and the earlier issues it is blocked by. The description carries the specification only, no instruction to the delivering agent. Every reference is checked with `globu resolve` before anything is shown, and one that fails is fixed or dropped. It shows the set as a table with the order, the dependencies and the reference results and writes nothing to Jira until the user says yes; a no files nothing.
+
+On a yes it writes the plan to a JSON file and runs `globu-worker file <plan> --session`, which creates the issues with their markers and links them with the project's blocking link type, then runs the `issue-check` analysis on each filed key. It offers to mark them for the worker with `globu-worker delegate`, in order, and, when `supervise.yaml` is set up, to watch them with `issue-supervise`. The worker then claims the first issue and lists the others as waiting on their blockers. Filing goes through the worker binary rather than the Atlassian MCP server so that the skill needs no Jira tool of its own and the issues get the same markers and links the worker reads.
+
 ## issue-deliver
 
 Implements one issue from a brief: a Markdown file that holds the issue as Jira returned it, the shard and worktree the work lands in, the referenced files with their locations on this machine and the path of the handback to write. [globu-worker](./worker.md) writes the brief and starts this skill with nobody present, so every step finishes without a question. A person can run it by hand on a brief they wrote. Claude picks it when the user asks to implement an issue from a brief or hands over an issue key with a prepared worktree.
@@ -71,11 +80,13 @@ Each cycle it runs `globu-worker poll`, claims candidates with `globu-worker cla
 
 ## issue-supervise
 
-Delegates issues to a [globu-worker](./worker.md) that cycles on another machine and waits for each run from the current session, without implementing anything here. Claude picks it when the user asks to delegate, hand off or send an issue to the worker on another machine, to supervise or watch a remote worker, or to resume watching an issue it runs.
+Delegates issues to a [globu-worker](./worker.md) and waits for each run from the current session, without implementing anything here. The worker cycles either on another machine or on this one in its own home. Claude picks it when the user asks to delegate, hand off or send an issue to the worker, to supervise or watch a worker on another machine or on this one, or to resume watching an issue it runs.
 
-Jira is the only channel into the worker. Before it delegates, the skill runs `ssh <host> globu-worker status` and tells the user when no worker runs there or a limit holds it, with the [exit code](./worker.md#status) telling the three apart. It marks an issue with `globu-worker delegate <KEY> --session` on this machine and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says on the worker's machine. It then starts `ssh <host> globu-worker events --follow --issue <KEY> --since <seq>` in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
+Jira is the only channel into the worker. Before it delegates, the skill runs `globu-worker status` against the worker's home and tells the user when no worker runs there or a limit holds it, with the [exit code](./worker.md#status) telling the three apart. It marks an issue with `globu-worker delegate <KEY> --session` on this machine, with the session's home, and, when the issue does not match the worker's search yet, reports what `globu-worker why <KEY>` says with the worker's home. It then starts `globu-worker events --follow --issue <KEY> --since <seq>` against the worker's home in the background, one per issue, so the session is woken when the command returns: on a hand back, a release, a stop of the worker or a pull request that needs a person, told apart by the command's [exit code](./worker.md#the-events-command). It reports the pull requests with the handback, the release reason with the handback's question or what the machine needs. Then it offers the next step: review the pull request, answer the question in Jira and remove the blocked label or fix the machine. Progress events are read when the user asks and are not reported one by one.
 
-The host, the user and the command for `globu-worker` on it come from `supervise.yaml` in the session's Globu home, so the skill names no machine:
+When the user delegates several issues that belong together, such as a plan from `issue-plan` chained with `Blocks` links, the skill starts one watch for the whole set instead, `globu-worker events --follow --issue <A>,<B>,<C> --since <seq>`, as described in [following a set of issues](./worker.md#following-a-set-of-issues). It returns when every issue is merged, on a release, on a pull request that needs a person, on a stop of the worker or when only merges hold the set. The skill then reports the set in one line per issue and, when merges hold it, says so and lists the pull requests in the order to merge. Merging stays with the user: after a merge the skill watches the set again from the last sequence number.
+
+Where the worker is comes from `supervise.yaml` in the session's Globu home, so the skill names no machine. The file holds one target. For a worker on another machine, or under another account, it names the host, the user and the command for `globu-worker` there, and every `status`, `events` and `why` runs through `ssh`:
 
 ```yaml
 host: desktop
@@ -83,4 +94,13 @@ user: agent
 command: globu-worker
 ```
 
-SSH runs with `BatchMode`, so it needs key authentication. After a dropped connection the skill starts the same command again with `--since` and the last sequence number it read. It keeps no state of its own: after a session restart it reads the issue's events from the start, finds the last `claimed` and either reports the outcome that followed or watches on. It never starts, stops or changes the worker and never runs `once`, `run`, `start` or `retry` on its machine.
+For a worker on this machine under the same user, it has no `host`. `home` is the worker's `GLOBU_HOME`, `~/.globu/worker` by default, and `command` is how `globu-worker` is started here:
+
+```yaml
+home: ~/.globu/worker
+command: globu-worker
+```
+
+The local form runs `status`, `events` and `why` directly with `GLOBU_HOME` set to that home and `CLAUDE_CONFIG_DIR` emptied so the session's Claude directory does not leak in. Flags, exit codes and resume rules are the same as over SSH. Before it watches anything it checks the home: a directory that is missing or holds no `worker.yaml` is reported as "no worker home at <path>" and nothing is watched, since `events --follow` on a home without logs would wait forever.
+
+SSH runs with `BatchMode`, so it needs key authentication. After a dropped connection or a stopped background command the skill starts the same command again with `--since` and the last sequence number it read. It keeps no state of its own: after a session restart it reads the issue's events from the start, finds the last `claimed` and either reports the outcome that followed or watches on. It never starts, stops or changes the worker and never runs `once`, `run`, `start` or `retry` on its machine.

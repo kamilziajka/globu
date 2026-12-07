@@ -8,6 +8,7 @@ import {
   fileSequence,
   formatEvent,
   memorySequence,
+  parseIssues,
   parseSince,
   parseTypes,
   RELEASED_EXIT,
@@ -144,7 +145,10 @@ describe("worker events", () => {
     });
     expect(readEvents(logs, { from: "2026-11-16" }).map((event) => event.seq)).toEqual([3, 4]);
     expect(readEvents(logs, { from: null, since: 2 }).map((event) => event.seq)).toEqual([3, 4]);
-    expect(readEvents(logs, { from: null, issue: "MR-7" }).map((event) => event.seq)).toEqual([1, 2, 4]);
+    expect(readEvents(logs, { from: null, issues: ["MR-7"] }).map((event) => event.seq)).toEqual([1, 2, 4]);
+    expect(readEvents(logs, { from: null, issues: ["MR-7", "MR-8"] }).map((event) => event.seq)).toEqual([1, 2, 3, 4]);
+    expect(parseIssues("MR-7, MR-8,,MR-7")).toEqual(["MR-7", "MR-8"]);
+    expect(() => parseIssues(",")).toThrow('no issue key in ","');
   });
 
   it("prints an event as one line, quoting values with spaces", () => {
@@ -180,7 +184,7 @@ describe("worker events", () => {
     const home = tempDir();
     const { logs, at } = storing(home);
     emit("claimed", { key: "MR-7" }, NOW);
-    const watch = watching(logs, { follow: true, issue: "MR-7", until: ["handed-back", "released"] }, (round) => {
+    const watch = watching(logs, { follow: true, issues: ["MR-7"], until: ["handed-back", "released"] }, (round) => {
       if (round === 1) emit("running", { key: "MR-7", turns: 3 }, NOW);
       if (round === 2) {
         emit("claimed", { key: "MR-9" }, NOW);
@@ -201,11 +205,11 @@ describe("worker events", () => {
     emit("conflict", { key: "MR-7", pullRequest: "u" }, NOW);
     emit("stopped", { key: "MR-8", reason: "git is missing", machine: true }, NOW);
     const until = ["released", "conflict", "stopped", "handed-back"] as WatchOptions["until"];
-    const released = watching(logs, { since: 0, issue: "MR-7", until });
+    const released = watching(logs, { since: 0, issues: ["MR-7"], until });
     expect(await released.code).toBe(RELEASED_EXIT);
     expect(released.lines).toHaveLength(2);
-    expect(await watching(logs, { since: 2, issue: "MR-7", until }).code).toBe(ATTENTION_EXIT);
-    expect(await watching(logs, { since: 3, issue: "MR-7", until }).code).toBe(STOPPED_EXIT);
+    expect(await watching(logs, { since: 2, issues: ["MR-7"], until }).code).toBe(ATTENTION_EXIT);
+    expect(await watching(logs, { since: 3, issues: ["MR-7"], until }).code).toBe(STOPPED_EXIT);
     const idle = watching(logs, { since: 4, follow: true, until });
     expect(await idle.code).toBe(0);
     expect(idle.lines).toEqual([]);
@@ -221,7 +225,7 @@ describe("worker events", () => {
     emit("claimed", { key: "MR-9" }, NOW);
     at(NEXT_DAY);
     emit("claimed", { key: "MR-9" }, NEXT_DAY);
-    const watch = watching(logs, { since: 0, follow: true, issue: "MR-7", until }, (round) => {
+    const watch = watching(logs, { since: 0, follow: true, issues: ["MR-7"], until }, (round) => {
       if (round !== 1) return;
       at(NOW);
       emit("handed-back", { key: "MR-7" }, NOW);
