@@ -39,6 +39,7 @@ export type RunRecord = {
   segments?: number;
   wallMs?: number;
   outcome?: "met" | "partial" | "not met";
+  check?: { verdict: "agrees" | "disagrees" | "not run"; costUsd: number };
   unposted?: UnpostedComment[];
   alarms?: Record<string, string>;
 };
@@ -121,7 +122,7 @@ export function spentOn(runs: StoredRun[], day: Date): number {
   const prefix = day.toISOString().slice(0, 10);
   return runs
     .filter(({ record }) => record.startedAt.startsWith(prefix))
-    .reduce((total, { record }) => total + record.costUsd, 0);
+    .reduce((total, { record }) => total + record.costUsd + (record.check?.costUsd ?? 0), 0);
 }
 
 export function deniedCalls(record: RunRecord): DeniedCall[] {

@@ -2,6 +2,7 @@ import { CLAUDE_SECRET_VARIABLES, scrubbedEnv, type WorkerConfig } from "./confi
 import { emit, type WorkerEvent } from "./events.js";
 import { notStarted, type Runner } from "./exec.js";
 import { log, tail } from "./logger.js";
+import { outcomeNotes } from "./outcome-check.js";
 import { NO_SHELL, setupShell } from "./shell.js";
 
 export type NotifyEvent = "handed-back" | "released" | "needs-human" | "stopped";
@@ -30,7 +31,9 @@ export function noticeOf(config: WorkerConfig, event: WorkerEvent): Notice | nul
   const key = event.key as string;
   if (event.type === "handed-back") {
     const pulls = event.pullRequests as string[];
-    const met = event.outcome == null ? "" : `, ${event.outcome}`;
+    const met = outcomeNotes(event.outcome, event.check)
+      .map((note) => `, ${note}`)
+      .join("");
     return { event: event.type, key, url: pulls[0], message: `${key} handed back${met}: ${pulls.join(" ")}` };
   }
   if (event.type === "released" && event.environment !== true) {

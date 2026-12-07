@@ -1,4 +1,5 @@
 import type { WorkerEvent } from "./events.js";
+import { outcomeNotes } from "./outcome-check.js";
 import type { FollowUpState } from "./pulls.js";
 import type { RunRecord, RunState } from "./runs.js";
 import { branch, clip, gray, green, red, trunk } from "./tui.js";
@@ -196,7 +197,7 @@ export function sessionList(): SessionList {
         issue.detail = `since ${clock(record.startedAt)} UTC`;
         return [];
       }
-      issue.detail = record.outcome ?? "";
+      issue.detail = outcomeNotes(record.outcome, record.check?.verdict).join(", ");
       dropMessages(issue, PROGRESS_SLOTS);
       const changes = record.pullRequests.flatMap((url) =>
         issue.pulls.some((pull) => pull.url === url) ? [] : setPull(issue, url, "in review", false)

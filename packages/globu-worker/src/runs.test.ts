@@ -18,6 +18,7 @@ import {
   removeTree,
   runModel,
   runsDir,
+  type StoredRun,
   saveRun,
   spentOn
 } from "./runs.js";
@@ -91,9 +92,12 @@ describe("run records", () => {
   });
 
   it("sums the cost of the runs started on a day", () => {
-    const runs = [
+    const runs: StoredRun[] = [
       { dir: "a", record: { ...newRun("MR-7", NOW, IDENTITY), costUsd: 1.5 } },
-      { dir: "b", record: { ...newRun("MR-8", NOW, IDENTITY), costUsd: 2 } },
+      {
+        dir: "b",
+        record: { ...newRun("MR-8", NOW, IDENTITY), costUsd: 1.75, check: { verdict: "agrees", costUsd: 0.25 } }
+      },
       { dir: "c", record: { ...newRun("MR-9", new Date("2026-11-04T23:59:00Z"), IDENTITY), costUsd: 10 } }
     ];
     expect(spentOn(runs, NOW)).toBe(3.5);
