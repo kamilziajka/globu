@@ -2,7 +2,7 @@
 type: "Architecture"
 title: "Globu architecture"
 description: "The plugin and CLI in this repo, their two halves and how Globu's registry, probe, drivers and Claude Code integration fit together."
-generated: { by: "globu/1.4.0", at: 2026-12-07T18:19:28Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T20:47:59Z }
 ---
 
 # Globu architecture
@@ -107,7 +107,7 @@ The index, `list` and `resolve` show the shards of one project plus the `always`
 3. A home shard that is in no project sees the `always` shards and itself.
 4. A home that is no shard, or a manifest with no projects, sees every shard.
 
-The session's project also decides the [delivery note](./globu-cli.md#the-delivery-note) at the end of the index (`renderSessionIndex` in `packages/globu-core/src/render.ts`): it needs the project's `jira` key and a `supervise.yaml` or `worker.yaml` in the session's Globu home.
+The session's project also decides the [delivery note](./globu-cli.md#the-delivery-note) at the end of the index (`renderSessionIndex` in `packages/globu-core/src/render.ts`): it needs the project's `jira` key and a `supervise.yaml` or `worker.yaml` in the session's Globu home, and it is left out when `GLOBU_WORKER_RUN` is set, which the worker does for the sessions it starts.
 
 The guard is not scoped: it works from every registered shard, so a shard outside the session's project is still protected by its mode. `globu claude sync` has no home and uses every shard unless a project is pinned.
 
