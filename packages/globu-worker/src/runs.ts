@@ -27,6 +27,7 @@ export type RunRecord = {
   reason: string | null;
   identity: { jira: string; github: string | null };
   repairOf?: string;
+  profile?: string;
   followUp?: FollowUp;
   followUpIssues?: string[];
   environment?: boolean;

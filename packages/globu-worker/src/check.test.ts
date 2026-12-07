@@ -109,20 +109,50 @@ const detail = (checks: { name: string; detail: string }[], name: string) =>
   checks.find((check) => check.name === name)?.detail;
 
 describe("checkAccess", () => {
+  it("lists each project's profiles with their models and fails on a profile that sets nothing", async () => {
+    const setup = world();
+    setup.config.jira.profile = { labelPrefix: "tier/" };
+    setup.config.defaults.claude = { model: "claude-base" };
+    setup.config.defaults.profiles = { cheap: { maxTurns: 10 }, fable: { model: "claude-fable-own" } };
+    const checks = await checkAccess(deps(setup).worker);
+    expect(checks.find((check) => check.name === "profiles")).toEqual({
+      name: "profiles",
+      ok: true,
+      detail:
+        "project default: tier/fable claude-fable-own, tier/opus claude-opus-5-5, tier/sonnet claude-sonnet-5-5, tier/haiku claude-haiku-5-5, tier/cheap claude-base",
+      short: "5 profiles"
+    });
+    setup.config.defaults.claude = {};
+    setup.config.projects[0].worker.profiles = { empty: {} };
+    const failed = await checkAccess(deps(setup).worker);
+    expect(failed.find((check) => check.name === "profiles")).toEqual({
+      name: "profiles",
+      ok: false,
+      detail: "project default: the profile empty sets nothing, give it a model"
+    });
+    setup.config.projects[0].worker.profiles = {};
+    const unset = await checkAccess(deps(setup).worker);
+    expect(detail(unset, "profiles")).toContain("tier/cheap Claude Code's default model");
+  });
+
   it("passes when the shards, Jira, GitHub and Claude all answer", async () => {
     const { worker, calls } = deps(world());
     const reported: string[] = [];
     const checks = await checkAccess(worker, (check) => reported.push(check.name));
-    expect([...reported].sort()).toEqual(["claude", "git", "github", "jira", "setup", "shards"]);
+    expect([...reported].sort()).toEqual(["claude", "git", "github", "jira", "profiles", "setup", "shards"]);
     expect(checks.map((check) => [check.name, check.ok])).toEqual([
       ["shards", true],
       ["setup", true],
       ["git", true],
       ["jira", true],
       ["github", true],
+      ["profiles", true],
       ["claude", true]
     ]);
     expect(detail(checks, "shards")).toBe("backend");
+    expect(detail(checks, "profiles")).toBe(
+      "project default: model:fable claude-fable-5-1, model:opus claude-opus-5-5, model:sonnet claude-sonnet-5-5, model:haiku claude-haiku-5-5"
+    );
     expect(detail(checks, "git")).toBe("a run commits as Agent <agent@acme.example>");
     const ident = calls.filter((call) => call.args[0] === "var");
     expect(ident.map((call) => call.args[1])).toEqual(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]);
@@ -148,7 +178,7 @@ describe("checkAccess", () => {
     expect(formatCheck(checks[0])).toBe("ok    shards: backend");
     expect(detail(checks, "setup")).toBe("no setup commands");
     expect(checksLine(checks)).toBe(
-      "✔ shards backend   ✔ setup none   ✔ git Agent   ✔ jira Bot   ✔ github octocat   ✔ claude claude-test"
+      "✔ shards backend   ✔ setup none   ✔ git Agent   ✔ jira Bot   ✔ github octocat   ✔ profiles 4 profiles   ✔ claude claude-test"
     );
     expect(checksLine([{ name: "configuration", ok: false, detail: "missing" }])).toBe("✖ configuration");
   });
@@ -447,8 +477,17 @@ describe("checkAccess", () => {
         return { CREATE_ISSUES: true, LINK_ISSUES: true };
       }
     });
-    expect(checkNames(config)).toEqual(["shards", "setup", "git", "jira", "follow-ups", "github", "claude"]);
-    expect(checkNames(setup.config)).toEqual(["shards", "setup", "git", "jira", "github", "claude"]);
+    expect(checkNames(config)).toEqual([
+      "shards",
+      "setup",
+      "git",
+      "jira",
+      "follow-ups",
+      "github",
+      "profiles",
+      "claude"
+    ]);
+    expect(checkNames(setup.config)).toEqual(["shards", "setup", "git", "jira", "github", "profiles", "claude"]);
     const checks = await checkAccess(deps({ ...setup, config }, { jira: fake }).worker);
     expect(checks.map((check) => check.name)).toEqual(checkNames(config));
     expect(checks[4]).toEqual({

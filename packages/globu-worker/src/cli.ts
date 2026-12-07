@@ -318,11 +318,12 @@ export async function workerMain(
     .command("delegate <key>")
     .description("mark an issue for the worker: add the eligibility label and the repository marker")
     .option("--repo <shard>", "the shard the issue lands in, not needed when its project has one")
+    .option("--model <profile>", "the profile the run uses, set as a label that replaces another one")
     .option("--session", "use the session's home instead of the worker's")
     .option("--json", "print machine-readable JSON")
-    .action(async (key: string, options: { repo?: string; session?: boolean; json?: boolean }) => {
+    .action(async (key: string, options: { repo?: string; model?: string; session?: boolean; json?: boolean }) => {
       const deps = buildDeps(io, env, overrides, homesOf(options.session), global());
-      const result = await delegate(deps, key, options.repo);
+      const result = await delegate(deps, key, options);
       if (options.json) io.out(JSON.stringify(result, null, 2));
     });
 
