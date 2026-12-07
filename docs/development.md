@@ -2,6 +2,7 @@
 type: "Guide"
 title: "Development"
 description: "Tooling, quality gates and conventions for working on this repo: Node version, TypeScript, Biome, tests, coverage, comment policy, landing a change through a pull request, CI and releasing."
+generated: { by: "globu/1.4.0", at: 2026-12-07T20:56:05Z }
 ---
 
 # Development
@@ -27,6 +28,8 @@ The hook runs on a commit, not on a rebase. When `main` moved while a branch was
 `main` takes changes only through pull requests. A ruleset on the default branch requires a pull request and the `verify` and `verify-windows` checks, and refuses direct pushes, force pushes and deletion. It asks for no approval, since the owner cannot approve their own pull requests, and it does not require resolved review threads. Nobody bypasses it except the Release workflow's deploy key, which pushes the pin (see [The workflow](#the-workflow)). The owner has no bypass either.
 
 A change is one branch and one pull request. Commit on the branch, push it and open the pull request with `gh pr create`. The [Review workflow](#continuous-integration) comments on the pull request within a few minutes, but it is not a required check, so `gh pr merge --auto` would not wait for it. Wait for every check with `gh pr checks <number> --watch`, read Claude's comments and fix what is real in the same pull request, which starts a new review. When the last review leaves nothing to fix, `gh pr merge <number> --squash` merges it, and GitHub deletes the merged branch. A comment does not block the merge.
+
+Almost every change adds an entry at the top of `docs/log.md`, so `.gitattributes` gives that file git's built-in `union` merge driver: a local merge, rebase or cherry-pick keeps the lines of both sides instead of stopping on a conflict, and the worker's repair of such a pull request merges cleanly and pushes without a Claude run. GitHub's own merge check is not known to apply the driver, so a pull request may still show a conflict until a local merge is pushed. Two branches that each open a new day keep both headings, out of order when the days differ, and an edit of an existing entry on both sides keeps both versions; fix those by hand after the merge.
 
 ## Commands
 
@@ -89,7 +92,7 @@ CI runs the suite on `windows-latest` as well, so the code paths that exist only
 - A test of the worker that scripts the setup shell as `sh` sets `platform: "linux"` in its deps. The Windows lookup has tests of its own with `platform: "win32"`, and one test leaves the platform out, so the host's shell is looked up for real.
 - Pass `"junction"` to `fs.symlinkSync` for a directory link. Elsewhere the type is ignored; on Windows the test then removes a real junction.
 - `.gitattributes` keeps every text file at LF in a checkout, so Biome passes on a Windows machine whose git has `core.autocrlf true`, the Git for Windows default.
-- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s (`vitest.config.ts`).
+- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s and the hook timeout 60 s instead of 10 s (`vitest.config.ts`). The `afterAll` of `vitest.setup.ts` removes the whole temp tree of a test file, and for `worker.test.ts`, with its many clones and worktrees, that once took longer than 10 s.
 
 Two tests are skipped on Windows, because what they check does not exist there:
 

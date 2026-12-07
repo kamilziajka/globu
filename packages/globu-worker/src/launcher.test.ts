@@ -76,15 +76,37 @@ describe("globu in a worker run", () => {
     expect(read(root, "wiki/a.md")).toMatch(/^generated: \{ by: "globu\/[^"]+", at: \S+Z \}$/m);
   });
 
-  it("refuses a verification, other commands, options and a missing file list", () => {
+  it("adds entries to a base's log in the format of base log", async () => {
     const root = base();
+    write(root, "wiki/log.md", "# Knowledge base update log\n\n## 2026-01-01\n* old\n");
+    const io = captureIo(root);
+    expect(
+      await workerMain(
+        ["globu", "base", "log", "wiki", "2026-01-02", "first", "second"],
+        io,
+        {},
+        { signals: new EventEmitter() }
+      )
+    ).toBe(0);
+    expect(io.stdout).toBe(`updated ${native("wiki/log.md")}\n`);
+    expect(read(root, "wiki/log.md")).toBe(
+      "# Knowledge base update log\n\n## 2026-01-02\n* first\n* second\n\n## 2026-01-01\n* old\n"
+    );
+  });
+
+  it("refuses a verification, other commands, options and missing arguments", () => {
+    const root = base();
+    const only =
+      "a worker run has only `globu base stamp <files...>` and `globu base log <docsDir> <date> <entries...>`";
     const cases: [string[], string][] = [
       [["base", "stamp", "wiki/a.md", "--verified"], "a verification needs a person"],
       [["base", "stamp", "--verified", "wiki/a.md"], "a verification needs a person"],
-      [["base", "validate", "wiki"], "a worker run has only `globu base stamp <files...>`"],
-      [[], "a worker run has only `globu base stamp <files...>`"],
+      [["base", "validate", "wiki"], only],
+      [[], only],
       [["base", "stamp", "--json", "wiki/a.md"], "unknown option --json, usage: globu base stamp <files...>"],
-      [["base", "stamp"], "usage: globu base stamp <files...>"]
+      [["base", "stamp"], "usage: globu base stamp <files...>"],
+      [["base", "log", "wiki", "2026-01-01", "x", "--title", "t"], "unknown option --title, usage: globu base log"],
+      [["base", "log", "wiki", "2026-01-01"], "usage: globu base log <docsDir> <date> <entries...>"]
     ];
     for (const [args, message] of cases) {
       const io = captureIo(root);
@@ -92,6 +114,14 @@ describe("globu in a worker run", () => {
       expect(io.stderr).toContain(message);
     }
     expect(read(root, "wiki/a.md")).toBe(DOC);
+    expect(fs.existsSync(path.join(root, "wiki", "log.md"))).toBe(false);
+  });
+
+  it("reports a log date that is not YYYY-MM-DD", () => {
+    const root = base();
+    const io = captureIo(root);
+    expect(launcherMain(["base", "log", "wiki", "07-12-2026", "x"], io)).toBe(1);
+    expect(io.stderr).toContain('globu: date must be YYYY-MM-DD, got "07-12-2026"');
   });
 
   it("reports a file that is not a concept doc", () => {

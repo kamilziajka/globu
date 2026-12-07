@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Io } from "../../globu-cli/src/cli/index.js";
-import { generatedActor, stampDocs, stampTime } from "../../knowledge-base/src/index.js";
+import { appendLog, generatedActor, stampDocs, stampTime } from "../../knowledge-base/src/index.js";
 
 export const LAUNCHER_COMMAND = "globu";
 export const WORKER_SCRIPT = fileURLToPath(import.meta.url);
 
-const USAGE = "usage: globu base stamp <files...>";
-const ONLY_STAMP = `a worker run has only \`globu base stamp <files...>\` from Globu, ${USAGE}`;
+const STAMP_USAGE = "usage: globu base stamp <files...>";
+const LOG_USAGE = "usage: globu base log <docsDir> <date> <entries...>";
+const ONLY = `a worker run has only \`globu base stamp <files...>\` and \`globu base log <docsDir> <date> <entries...>\` from Globu`;
 const NO_VERIFIED = "`globu base stamp --verified` is not available in a worker run: a verification needs a person";
 
 export function launcherDir(home: string): string {
@@ -46,36 +47,48 @@ export function withDirOnPath(env: NodeJS.ProcessEnv, dir: string, platform: Nod
   return { ...env, [key]: current ? `${dir}${delimiter}${current}` : dir };
 }
 
-export function launcherMain(args: string[], io: Io): number {
-  if (args[0] !== "base" || args[1] !== "stamp") {
-    io.err(ONLY_STAMP);
-    return 2;
-  }
-  const rest = args.slice(2);
-  if (rest.includes("--verified")) {
-    io.err(NO_VERIFIED);
-    return 2;
-  }
-  const option = rest.find((arg) => arg.startsWith("-"));
-  if (option !== undefined || rest.length === 0) {
-    io.err(option === undefined ? USAGE : `unknown option ${option}, ${USAGE}`);
-    return 2;
-  }
-  const at = stampTime();
+function refused(io: Io, message: string): number {
+  io.err(message);
+  return 2;
+}
+
+function attempt(io: Io, action: () => string): number {
   try {
-    const stamped = stampDocs(
-      rest.map((file) => path.resolve(io.cwd, file)),
-      "generated",
-      () => ({ by: generatedActor(), at })
-    );
-    io.out(
-      stamped
-        .map((result) => `${result.field}\t${path.relative(io.cwd, result.file)}\t${result.by}\t${result.at}`)
-        .join("\n")
-    );
+    io.out(action());
     return 0;
   } catch (err) {
     io.err(`globu: ${(err as Error).message}`);
     return 1;
   }
+}
+
+function stamp(rest: string[], io: Io): number {
+  if (rest.includes("--verified")) return refused(io, NO_VERIFIED);
+  const option = rest.find((arg) => arg.startsWith("-"));
+  if (option !== undefined) return refused(io, `unknown option ${option}, ${STAMP_USAGE}`);
+  if (rest.length === 0) return refused(io, STAMP_USAGE);
+  const at = stampTime();
+  return attempt(io, () =>
+    stampDocs(
+      rest.map((file) => path.resolve(io.cwd, file)),
+      "generated",
+      () => ({ by: generatedActor(), at })
+    )
+      .map((result) => `${result.field}\t${path.relative(io.cwd, result.file)}\t${result.by}\t${result.at}`)
+      .join("\n")
+  );
+}
+
+function log(rest: string[], io: Io): number {
+  const option = rest.find((arg) => arg.startsWith("-"));
+  if (option !== undefined) return refused(io, `unknown option ${option}, ${LOG_USAGE}`);
+  if (rest.length < 3) return refused(io, LOG_USAGE);
+  const [docsDir, date, ...entries] = rest as [string, string, ...string[]];
+  return attempt(io, () => `updated ${path.relative(io.cwd, appendLog(path.resolve(io.cwd, docsDir), date, entries))}`);
+}
+
+export function launcherMain(args: string[], io: Io): number {
+  if (args[0] === "base" && args[1] === "stamp") return stamp(args.slice(2), io);
+  if (args[0] === "base" && args[1] === "log") return log(args.slice(2), io);
+  return refused(io, ONLY);
 }
