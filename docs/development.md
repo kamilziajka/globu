@@ -2,7 +2,7 @@
 type: "Guide"
 title: "Development"
 description: "Tooling, quality gates and conventions for working on this repo: Node version, TypeScript, Biome, tests, coverage, comment policy, landing a change through a pull request, CI and releasing."
-generated: { by: "globu/1.4.0", at: 2026-12-07T23:01:11Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T23:26:37Z }
 ---
 
 # Development
@@ -55,7 +55,7 @@ All of these run in `npm run verify`, in the pre-commit hook and in CI.
 
 - **No git conflict markers.** `npm run conflicts` reads every tracked text file outside `node_modules` and `dist` and fails on a line that starts with `<<<<<<< ` or `>>>>>>> `, or a line that is exactly `=======` between the two, printing each as `<file>:<line>`. A fenced code block of a Markdown file is checked like any other line, since a real conflict often sits in one: only `base validate` leaves fenced code alone. A test that needs a marker builds it at run time, as in `"<".repeat(7)`, so the check never trips on its own fixtures.
 - **Biome** for formatting and lint, with the recommended rule set. Formatting is 2 spaces, double quotes, semicolons, no trailing commas and a 120 column line.
-- **TypeScript in strict mode**, with unused locals and parameters as errors. Code is ESM and imports carry explicit `.js` extensions.
+- **TypeScript in strict mode**, with unused locals and parameters as errors. Code is ESM and imports carry explicit `.js` extensions. The files in `scripts` are the exception: Node runs them from source without a build, which resolves a relative import only by its real name, so they import with `.ts`, also when they reach into `packages`.
 - **100% coverage** of statements, branches, functions and lines over `packages`, excluding tests, the test helpers, the thin entry file in `packages/globu-cli/src/bin` and the process-bound `Io` in `packages/globu-cli/src/cli/process-io.ts`.
 - **Package version up to date.** The build copies the root version into `packages/globu-cli/package.json` and `packages/globu-worker/package.json` before the tests run, and the hook and CI fail when those files differ from what is committed.
 

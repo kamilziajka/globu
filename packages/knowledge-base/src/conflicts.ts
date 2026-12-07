@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -63,4 +64,9 @@ export function conflictsInFiles(root: string, files: string[]): string[] {
     if (text.includes("\0")) return [];
     return conflictMarkerLines(text, false).map((line) => `${file}:${line}: git conflict marker`);
   });
+}
+
+export function conflictsInRepo(root: string): string[] {
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+  return conflictsInFiles(root, files);
 }

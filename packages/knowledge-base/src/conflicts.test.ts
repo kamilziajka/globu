@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { tempDir, write } from "../../testing/index.js";
-import { conflictMarkerLines, conflictsInFiles } from "./conflicts.js";
+import { initRepo, tempDir, write } from "../../testing/index.js";
+import { conflictMarkerLines, conflictsInFiles, conflictsInRepo } from "./conflicts.js";
 
 const open = `${"<".repeat(7)} HEAD`;
 const separator = "=".repeat(7);
@@ -59,5 +59,14 @@ describe("conflictsInFiles", () => {
       "src/a.ts:6: git conflict marker",
       "docs/note.md:2: git conflict marker"
     ]);
+  });
+});
+
+describe("conflictsInRepo", () => {
+  it("checks the files git tracks and no others", () => {
+    const dir = initRepo(tempDir(), { "tracked file.md": `${close}\n`, "clean.txt": "fine\n" });
+    write(dir, "untracked.txt", `${close}\n`);
+    expect(conflictsInRepo(dir)).toEqual(["tracked file.md:1: git conflict marker"]);
+    expect(conflictsInRepo(initRepo(tempDir(), { "clean.txt": "fine\n" }))).toEqual([]);
   });
 });

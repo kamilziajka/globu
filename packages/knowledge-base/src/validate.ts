@@ -54,11 +54,19 @@ function conflictErrors(docsDir: string): ValidationError[] {
   return listMarkdown(docsDir)
     .sort()
     .flatMap((file) =>
-      conflictMarkerLines(fs.readFileSync(file, "utf8"), true).map((line) => ({
+      conflictMarkerLines(readOrEmpty(file), true).map((line) => ({
         file,
         message: `git conflict marker at line ${line}`
       }))
     );
+}
+
+function readOrEmpty(file: string): string {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 export function validateBase(docsDir: string): BaseValidation {

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { baseIndex, tempDir, write } from "../../testing/index.js";
@@ -47,6 +48,17 @@ describe("validateBase", () => {
       'untyped.md: `stale_after` should be an ISO 8601 datetime with an offset, such as 2026-11-05T08:00:00Z, got "soon"'
     ]);
     expect(validateRepo(root).warnings).toHaveLength(3);
+  });
+
+  it.skipIf(process.platform === "win32")("reports a dangling Markdown symlink on its file and does not throw", () => {
+    const root = tempDir();
+    const docs = path.join(root, "docs");
+    write(root, "docs/index.md", baseIndex("demo"));
+    fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "dangling.md"));
+    fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "log.md"));
+    const errors = basenames(validateBase(docs).errors);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^dangling\.md: unparseable YAML frontmatter: ENOENT/);
   });
 
   it("reports git conflict markers in any Markdown file of the base, outside fenced code", () => {
