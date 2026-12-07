@@ -135,6 +135,9 @@ describe("sessionList", () => {
     ]);
     expect(list.run(handed)).toEqual([]);
     expect(tree(list)).toEqual(["MR-1    in review  partial, 2 PRs, 1 follow-up"]);
+    list.run({ ...handed, outcome: "met", check: { verdict: "disagrees", costUsd: 0.04 } });
+    expect(tree(list)).toEqual(["MR-1    in review  met, the check disagrees, 2 PRs, 1 follow-up"]);
+    list.run(handed);
     expect(list.followUps([row("MR-1", PULL, "conflict", true), row("MR-1", DOCS, "in review")])).toEqual([
       "MR-1 > globu-sandbox#7 conflict"
     ]);

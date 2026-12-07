@@ -376,6 +376,18 @@ describe("loadWorkerConfig for a version 2 file", () => {
       linkType: "Blocks",
       max: 10
     });
+    expect(settingsFor(config, sandbox).check).toBeUndefined();
+    const checking = v2(V2.replace("defaults:\n", "defaults:\n  check: { maxBudgetUsd: 1 }\n"), {
+      sandbox: { ...PROJECTS.sandbox, worker: { ...PROJECTS.sandbox.worker, check: { timeout: "2m" } } }
+    });
+    expect(settingsFor(checking, checking.projects[0]).check).toEqual({
+      model: "haiku",
+      maxBudgetUsd: 1,
+      timeout: 120_000
+    });
+    expect(() =>
+      v2(V2, { sandbox: { ...PROJECTS.sandbox, worker: { ...PROJECTS.sandbox.worker, check: { turns: 3 } } } })
+    ).toThrow('Unrecognized key: "turns"');
     expect(defaultClaude(config)).toMatchObject({ model: "claude-sonnet-5-5", maxTurns: 40, skill: "issue-deliver" });
   });
 

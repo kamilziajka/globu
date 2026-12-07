@@ -23,6 +23,7 @@ import {
   summarizeStream
 } from "./claude.js";
 import {
+  type CheckSettings,
   projectFor,
   projectOf,
   requireProject,
@@ -45,6 +46,16 @@ import { exclusiveHold, type Hold, lockDir } from "./lock.js";
 import { log, tail } from "./logger.js";
 import { mergedIssues, recordMerged } from "./merged.js";
 import { type Notice, noticeOf, notify, oneLine } from "./notify.js";
+import {
+  CHECK_TOOLS,
+  CHECK_TURNS,
+  checkInput,
+  checkPrompt,
+  checkSection,
+  type OutcomeCheck,
+  outcomeNotes,
+  parseCheck
+} from "./outcome-check.js";
 import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } from "./projects.js";
 import { type FollowUpState, followUpState, type PullRequest, readPullRequest, repoOf } from "./pulls.js";
 import { extractRefs } from "./refs.js";
@@ -336,8 +347,12 @@ function footer(record: RunRecord, now: Date): string {
   const denied = deniedCalls(record);
   const segments = (record.segments ?? 1) > 1 ? ` in ${record.segments} segments` : "";
   const api = record.apiMs ? `, ${minutes(record.apiMs)} of it in the model API` : "";
+  const check =
+    record.check === undefined
+      ? ""
+      : ` Handback check: ${record.check.verdict}, ${record.check.costUsd.toFixed(2)} USD.`;
   const lines = [
-    `Run ${record.id} as ${record.identity.jira}${github}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.`,
+    `Run ${record.id} as ${record.identity.jira}${github}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.${check}`,
     ...record.blocked.map((text) => `- ${text}`),
     ...denied.map((entry) => `- denied ${deniedLine(entry)}`)
   ];
@@ -763,6 +778,77 @@ async function runClaude(
   };
 }
 
+async function askCheck(
+  deps: WorkerDeps,
+  prepared: Prepared,
+  check: CheckSettings,
+  issue: JiraIssue,
+  handback: string
+): Promise<OutcomeCheck> {
+  const dir = path.join(prepared.dir, "check");
+  fs.mkdirSync(dir, { recursive: true });
+  const diffs = prepared.worktrees
+    .filter((worktree) => commitsOn(worktree) > 0)
+    .map((worktree) => {
+      const file = path.join(dir, `${worktree.shard.id}.diff`);
+      git(["diff", `--output=${file}`, `${worktree.base}..HEAD`], worktree.tree);
+      return { shard: worktree.shard.id, file };
+    });
+  const inputFile = path.join(dir, "issue.md");
+  fs.writeFileSync(inputFile, checkInput(issue, handback));
+  const streamFile = path.join(dir, "claude.jsonl");
+  fs.writeFileSync(streamFile, "");
+  const result = await deps.run(
+    "claude",
+    claudeArgs({
+      prompt: checkPrompt(inputFile, diffs),
+      runDir: dir,
+      maxTurns: CHECK_TURNS,
+      maxBudgetUsd: check.maxBudgetUsd,
+      allowedTools: CHECK_TOOLS,
+      model: check.model
+    }),
+    {
+      cwd: dir,
+      env: { ...scrubbedEnv(deps.env), GLOBU_HOME: deps.home, CLAUDE_CONFIG_DIR: deps.claudeConfigDir },
+      timeoutMs: check.timeout,
+      stdoutFile: streamFile
+    }
+  );
+  const summary = summarizeStream(fs.readFileSync(streamFile, "utf8"));
+  const costUsd = summary.costUsd;
+  if (result.timedOut) return { verdict: "not run", costUsd, report: `timed out after ${minutes(check.timeout)}` };
+  if (result.code !== 0) {
+    const report = machineFailure("claude", result) ?? `claude exited with ${result.code}`;
+    return { verdict: "not run", costUsd, report };
+  }
+  const parsed = parseCheck(summary.result);
+  if (parsed === null) return { verdict: "not run", costUsd, report: "its answer had no Verdict line" };
+  return { ...parsed, costUsd };
+}
+
+async function checkOutcome(
+  deps: WorkerDeps,
+  prepared: Prepared,
+  check: CheckSettings,
+  issue: JiraIssue,
+  handback: string
+): Promise<OutcomeCheck> {
+  const { record } = prepared;
+  let found: OutcomeCheck;
+  try {
+    found = await askCheck(deps, prepared, check, issue, handback);
+  } catch (err) {
+    found = { verdict: "not run", costUsd: 0, report: (err as Error).message };
+  }
+  record.check = { verdict: found.verdict, costUsd: found.costUsd };
+  persist(deps, prepared.dir, record);
+  const fields = { run: record.id, key: record.key, verdict: found.verdict, costUsd: found.costUsd };
+  if (found.verdict === "not run") log().warn("check not run", { ...fields, reason: found.report });
+  else log().info("checked", fields);
+  return found;
+}
+
 async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome | null): Promise<RunRecord> {
   const { config, jira } = deps;
   const { record, settings, dir, worktrees, target, handbackFile } = prepared;
@@ -792,11 +878,15 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
   const met = parseOutcome(handback);
   if (met !== null) record.outcome = met;
   const issue = await jira.issue(record.key);
+  const checked =
+    settings.check === undefined || record.driver !== "worker"
+      ? ""
+      : checkSection(await checkOutcome(deps, prepared, settings.check, issue, handback));
   const title = `${issue.key}: ${issue.summary}`;
   for (const worktree of worktrees) {
     if (commitsOn(worktree) === 0) continue;
     const bodyFile = path.join(dir, `pull-request-${worktree.shard.id}.md`);
-    fs.writeFileSync(bodyFile, `${handback}\n\n---\n\n${footer(record, deps.now())}\n`);
+    fs.writeFileSync(bodyFile, `${handback}\n\n${checked}---\n\n${footer(record, deps.now())}\n`);
     const { github } = worktree === target ? settings : settingsFor(config, project, worktree.shard.id);
     const url = await openPullRequest(deps, worktree, title, bodyFile, token, github);
     record.pullRequests.push(url);
@@ -815,7 +905,7 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
   if (keys.length > 0) record.followUpIssues = keys;
   const links = record.pullRequests.map((url) => `- ${url}`).join("\n");
   const section = followUpSection(filed);
-  const body = `${handback}\n\n---\n\n${section}Pull requests:\n${links}\n\n${footer(record, deps.now())}`;
+  const body = `${handback}\n\n${checked}---\n\n${section}Pull requests:\n${links}\n\n${footer(record, deps.now())}`;
   record.state = "handed-back";
   endRun(record, deps.now());
   await deliver(deps, dir, record, [
@@ -831,6 +921,7 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
   const event = emitFor(deps, record, "handed-back", {
     pullRequests: record.pullRequests,
     outcome: met,
+    ...(record.check === undefined ? {} : { check: record.check.verdict }),
     ...(keys.length > 0 ? { followUps: keys } : {})
   });
   await tell(deps, record, event);
@@ -861,7 +952,8 @@ const REPAIR_STATES: Partial<Record<RunState, string>> = { "handed-back": "repai
 
 function describe(record: RunRecord): string {
   const reason = record.reason === null ? "" : `: ${record.reason.split("\n")[0]}`;
-  const met = record.outcome === undefined ? "" : ` (${record.outcome})`;
+  const notes = outcomeNotes(record.outcome, record.check?.verdict);
+  const met = notes.length === 0 ? "" : ` (${notes.join(", ")})`;
   const state = record.repairOf === undefined ? record.state : REPAIR_STATES[record.state];
   return `${record.key}\t${state}${met}${reason}${record.pullRequests.map((url) => ` ${url}`).join("")}`;
 }

@@ -62,6 +62,7 @@ const RepositorySchema = z.union([
 ]);
 
 export const DEFAULT_PROJECT = "default";
+export const DEFAULT_CHECK_MODEL = "haiku";
 const DEFAULT_ORDER = "created ASC";
 const MOVING = 'see "Moving a version 1 worker.yaml" in the worker docs';
 
@@ -101,7 +102,14 @@ const SettingsPart = {
     .optional(),
   exclusive: z.array(Resource).optional(),
   repairs: z.number().int().min(0).optional(),
-  setup: z.record(z.string(), z.array(Text)).optional()
+  setup: z.record(z.string(), z.array(Text)).optional(),
+  check: z
+    .strictObject({
+      model: Text.optional(),
+      maxBudgetUsd: z.number().positive().optional(),
+      timeout: Duration.optional()
+    })
+    .optional()
 };
 const DefaultsSchema = z.strictObject(SettingsPart);
 const ProjectWorkerSchema = z.strictObject({
@@ -140,10 +148,18 @@ const SettingsSchema = z.object({
   git: z.object({ branchPrefix: z.string().default("agent/"), author: Author.optional() }).prefault({}),
   github: z.object({ draft: z.boolean().default(false), labels: z.array(z.string()).default([]) }).prefault({}),
   setup: z.record(z.string(), z.array(z.string())).default({}),
+  check: z
+    .object({
+      model: Text.default(DEFAULT_CHECK_MODEL),
+      maxBudgetUsd: z.number().default(0.5),
+      timeout: z.number().default(10 * 60_000)
+    })
+    .optional(),
   filter: Text.optional()
 });
 
 export type Settings = z.infer<typeof SettingsSchema>;
+export type CheckSettings = NonNullable<Settings["check"]>;
 export type FollowUpSettings = NonNullable<Settings["followUps"]>;
 type Defaults = z.infer<typeof DefaultsSchema>;
 type ProjectWorker = z.infer<typeof ProjectWorkerSchema>;

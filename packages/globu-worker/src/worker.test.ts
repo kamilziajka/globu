@@ -242,11 +242,13 @@ type Script = {
   labelFails?: boolean;
   startError?: string;
   setup?: { code?: number | null; timedOut?: boolean; stdout?: string; stderr?: string; startError?: string };
+  check?: { answer?: string; code?: number; timedOut?: boolean; throws?: boolean };
 };
 type Calls = {
   identity?: string[];
   gh: string[][];
   claude: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[];
+  check?: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[];
   setup?: { command: string; cwd: string; env: NodeJS.ProcessEnv; shell: string }[];
 };
 
@@ -263,6 +265,10 @@ const BLOCKED = JSON.stringify({
     content: [{ type: "tool_result", is_error: true, content: 'belongs to shard "notes", which is read-only' }]
   }
 });
+
+function checkResult(answer: string): string {
+  return JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.04, num_turns: 3, result: answer });
+}
 
 function commitIn(dir: string, file: string): void {
   write(dir, file, "export {};\n");
@@ -305,6 +311,12 @@ function fakeRunner(script: Script, calls: Calls): Runner {
       };
     }
     const cwd = options.cwd as string;
+    if (args[1].startsWith("You check a coding run's handback")) {
+      calls.check?.push({ args, cwd, env: options.env as NodeJS.ProcessEnv });
+      if (script.check?.throws) throw new Error("spawn exploded");
+      fs.appendFileSync(options.stdoutFile as string, `${checkResult(script.check?.answer ?? "Verdict: agrees")}\n`);
+      return { code: script.check?.code ?? 0, stdout: "", stderr: "", timedOut: script.check?.timedOut ?? false };
+    }
     calls.claude.push({ args, cwd, env: options.env as NodeJS.ProcessEnv });
     const runDir = args[args.indexOf("--add-dir") + 1];
     if (script.commit) commitIn(cwd, "src/new.ts");
@@ -507,6 +519,105 @@ describe("once", () => {
     expect(partial.result.runs[0]).toMatchObject({ state: "handed-back", outcome: "partial" });
     expect(notices(partial.calls)[0][3]).toBe("MR-8 handed back, partial: https://github.com/acme/pr/2");
     expect(partial.io.stdout).toContain("MR-8\thanded-back (partial) https://github.com/acme/pr/2");
+  });
+
+  const checking = async (world: World, script: Script, key = "MR-7") => {
+    world.config.defaults.check = { model: "claude-haiku-5-5", maxBudgetUsd: 0.25, timeout: 60_000 };
+    world.config.notify.command = "notify-me";
+    const calls: Calls = { gh: [], claude: [], setup: [], check: [] };
+    const jira = fakeJira([issue(key)]);
+    const { worker, io } = deps(world, jira, fakeRunner(script, calls));
+    const result = await once(worker);
+    const runDir = path.join(runsDir(world.home), `${key}-20261105T102030Z`);
+    const body = () => fs.readFileSync(path.join(runDir, "pull-request-backend.md"), "utf8");
+    return { calls, io, jira, record: result.runs[0], runDir, body };
+  };
+
+  it("checks the outcome in a fresh read-only run when check is set and names a disagreement", async () => {
+    const answer =
+      "Verdict: disagrees\n- met: Add the thing (src/new.ts)\n- not met: Docs updated (no docs in the diff)";
+    const world = setup();
+    const { calls, io, jira, record, runDir, body } = await checking(world, {
+      commit: true,
+      handback: "## Summary\n\nOutcome: met\n\nAll done.\n",
+      check: { answer }
+    });
+    expect(record).toMatchObject({
+      state: "handed-back",
+      outcome: "met",
+      check: { verdict: "disagrees", costUsd: 0.04 }
+    });
+    const dir = path.join(runDir, "check");
+    const [check] = calls.check ?? [];
+    expect(check.cwd).toBe(dir);
+    expect(check.args[1]).toContain(path.join(dir, "issue.md"));
+    expect(check.args[1]).toContain(`${path.join(dir, "backend.diff")}: the diff of the run's commits in backend`);
+    expect(check.args.slice(check.args.indexOf("--allowedTools") + 1, check.args.indexOf("--disallowedTools"))).toEqual(
+      ["Read", "Grep", "Glob"]
+    );
+    expect(check.args.slice(check.args.indexOf("--max-turns"))).toEqual([
+      "--max-turns",
+      "20",
+      "--max-budget-usd",
+      "0.25",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      "claude-haiku-5-5"
+    ]);
+    expect(check.env.GH_TOKEN).toBeUndefined();
+    expect(check.env.GLOBU_HOME).toBe(world.home);
+    expect(fs.readFileSync(path.join(dir, "backend.diff"), "utf8")).toContain("+++ b/src/new.ts");
+    expect(fs.readFileSync(path.join(dir, "issue.md"), "utf8")).toContain(
+      "# MR-7: Add the thing\n\n## Issue description"
+    );
+    expect(body()).toContain(`All done.\n\n## Handback check\n\n${answer}\n\n---\n\nRun MR-7`);
+    expect(body()).toContain("Denied tool calls: 0. Handback check: disagrees, 0.04 USD.");
+    expect(jira.comments["MR-7"][0]).toContain(`## Handback check\n\n${answer}\n\n---\n\nPull requests:`);
+    expect(notices(calls)[0][3]).toBe("MR-7 handed back, met, the check disagrees: https://github.com/acme/pr/2");
+    expect(io.stdout).toContain("MR-7\thanded-back (met, the check disagrees) https://github.com/acme/pr/2");
+  });
+
+  it("adds a short section when the check agrees and diffs every shard with commits", async () => {
+    const { calls, record, runDir, body } = await checking(setup({ companion: ["product"] }), {
+      commit: true,
+      companionCommit: true,
+      handback: true,
+      check: { answer: "**Verdict: agrees**\n- met: Add the thing (src/new.ts)" }
+    });
+    expect(record.check).toEqual({ verdict: "agrees", costUsd: 0.04 });
+    expect(calls.check?.[0].args[1]).toContain(path.join(runDir, "check", "product.diff"));
+    expect(body()).toContain("## Handback check\n\n**Verdict: agrees**\n- met: Add the thing (src/new.ts)\n\n---");
+    expect(notices(calls)[0][3]).toBe("MR-7 handed back: https://github.com/acme/pr/2 https://github.com/acme/pr/3");
+  });
+
+  it("reports a check that fails, times out, has no verdict or cannot start as not run and hands back", async () => {
+    const warnings: string[] = [];
+    setLogger({ ...silentLogger, warn: (msg, fields) => warnings.push(`${msg}: ${fields?.reason}`) });
+    try {
+      const reasons: string[] = [];
+      const world = setup();
+      const checks = [{ code: 1 }, { code: 3221225794 }, { timedOut: true }, { answer: "Fine." }, { throws: true }];
+      for (const [index, check] of checks.entries()) {
+        const script = { commit: true, handback: "Outcome: met\n", check };
+        const { record, body } = await checking(world, script, `MR-${index + 1}`);
+        expect(record).toMatchObject({ state: "handed-back", check: { verdict: "not run" } });
+        expect(body()).toContain("The outcome above is the run's own claim and was not checked.");
+        reasons.push(body().split("Not run: ")[1].split(". The outcome")[0]);
+        fs.rmSync(runsDir(world.home), { recursive: true });
+      }
+      expect(reasons).toEqual([
+        "claude exited with 1",
+        "Windows ended claude with status 0xC0000142",
+        "timed out after 1.0 min",
+        "its answer had no Verdict line",
+        "spawn exploded"
+      ]);
+      expect(warnings.filter((line) => line.startsWith("check not run"))).toHaveLength(5);
+    } finally {
+      setLogger(silentLogger);
+    }
   });
 
   it("labels the pull request of a partial or unmet hand back and only warns when the label cannot be added", async () => {
@@ -1842,6 +1953,7 @@ describe("session commands", () => {
 
   it("claims an issue for a session, keeps the worktrees and finishes it into pull requests", async () => {
     const world = setup({ companion: ["product"] });
+    world.config.defaults.check = {};
     const { worker, io, jira, calls } = session(world, [issue("MR-7")]);
     const claimed = await claimIssue(worker, "MR-7");
     const dir = path.join(runsDir(world.home), "MR-7-20261105T102030Z");
@@ -1883,6 +1995,8 @@ describe("session commands", () => {
       /Run MR-7-20261105T102030Z as Bot \(bot\), GitHub octocat from a Claude Code session, 0\.0 min\.$/
     );
     expect(comment).not.toContain("turns");
+    expect(comment).not.toContain("Handback check");
+    expect(fs.existsSync(path.join(dir, "check"))).toBe(false);
     expect(git(world.remotes.product, "rev-parse", "--verify", "agent/MR-7-add-the-thing")).toMatch(/^[0-9a-f]{40}$/);
     expect(fs.existsSync(path.join(dir, "tree"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "companions"))).toBe(false);
