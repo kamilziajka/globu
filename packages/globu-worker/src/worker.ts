@@ -4,7 +4,8 @@ import path from "node:path";
 import type { Io } from "../../globu-cli/src/cli/index.js";
 import { defaultRevision, GitError, stopOnGitError } from "../../globu-core/src/git.js";
 import {
-  gitAuthArgs,
+  type GitEnv,
+  gitAuthEnv,
   type RefResult,
   type ResolvedShard,
   resolveActive,
@@ -46,7 +47,7 @@ import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { blockersOf, type JiraClient, type JiraHit, type JiraIssue, type JiraUser, matchesStatus } from "./jira.js";
 import { launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
 import { exclusiveHold, type Hold, lockDir } from "./lock.js";
-import { log, tail } from "./logger.js";
+import { log, scrub, tail } from "./logger.js";
 import { mergedIssues, recordMerged } from "./merged.js";
 import { type Notice, noticeOf, notify, oneLine } from "./notify.js";
 import {
@@ -172,10 +173,15 @@ function persist(deps: WorkerDeps, dir: string, record: RunRecord): void {
   deps.onRun?.(structuredClone(record));
 }
 
-export function git(args: string[], cwd: string): string {
+export function git(args: string[], cwd: string, auth: GitEnv = {}): string {
   const started = Date.now();
   try {
-    const stdout = execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const stdout = execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, ...auth },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim();
     log().debug("command", { command: "git", args, cwd, code: 0, ms: Date.now() - started });
     return stdout;
   } catch (err) {
@@ -189,7 +195,9 @@ export function git(args: string[], cwd: string): string {
       stderr: tail(`${failure.stderr}`)
     });
     const machine = machineFailure("git", { code: failure.status, startError: failure.code });
-    throw machine === null ? err : new MachineProblem(machine);
+    if (machine !== null) throw new MachineProblem(machine);
+    const detail = `${failure.stderr}`.trim() || `exit code ${failure.status}`;
+    throw new Error(scrub(`git ${args.join(" ")} failed: ${detail}`));
   }
 }
 
@@ -403,10 +411,11 @@ function handbackPart(handback: string | null): string {
 async function release(
   deps: WorkerDeps,
   record: RunRecord,
-  reason: string,
+  told: string,
   handback: string | null = null
 ): Promise<RunRecord> {
   const { jira, config, io } = deps;
+  const reason = scrub(told);
   record.state = "released";
   record.reason = reason;
   endRun(record, deps.now());
@@ -467,9 +476,9 @@ async function claim(deps: WorkerDeps, issue: JiraIssue, me: JiraUser, run: stri
 }
 
 export function fetchShard(shard: PresentShard): boolean {
-  const auth = gitAuthArgs(shard.source.repo);
-  git([...auth, "fetch", "--quiet"], shard.path);
-  return git([...auth, "ls-remote", "--heads", "origin"], shard.path) !== "";
+  const auth = gitAuthEnv(shard.source.repo);
+  git(["fetch", "--quiet"], shard.path, auth);
+  return git(["ls-remote", "--heads", "origin"], shard.path, auth) !== "";
 }
 
 export function addWorktree(shard: PresentShard, tree: string, branch: string): Worktree {
@@ -546,12 +555,12 @@ export async function openPullRequest(
 ): Promise<string> {
   try {
     git(
-      [...gitAuthArgs(worktree.shard.source.repo, { token }), "push", "--quiet", "-u", "origin", worktree.branch],
-      worktree.tree
+      ["push", "--quiet", "-u", "origin", worktree.branch],
+      worktree.tree,
+      gitAuthEnv(worktree.shard.source.repo, { token })
     );
   } catch (err) {
-    const stderr = `${(err as { stderr?: unknown }).stderr}`;
-    throw REJECTED.test(stderr) ? new BranchTaken(worktree.branch) : err;
+    throw REJECTED.test((err as Error).message) ? new BranchTaken(worktree.branch) : err;
   }
   worktree.pushed = true;
   const args = [
@@ -1167,10 +1176,10 @@ function deleteBranch(deps: WorkerDeps, record: RunRecord, pull: PullRequest, to
       | PresentShard
       | undefined;
     if (shard === undefined) throw new Error(`no registered shard has the repository of ${pull.url}`);
-    const auth = gitAuthArgs(shard.source.repo, { token });
-    git([...auth, "fetch", "--quiet", "--prune"], shard.path);
+    const auth = gitAuthEnv(shard.source.repo, { token });
+    git(["fetch", "--quiet", "--prune"], shard.path, auth);
     if (git(["branch", "--remotes", "--list", `origin/${branch}`], shard.path) !== "") {
-      git([...auth, "push", "--quiet", "origin", "--delete", branch], shard.path);
+      git(["push", "--quiet", "origin", "--delete", branch], shard.path, auth);
     }
     if (git(["branch", "--list", branch], shard.path) !== "") git(["branch", "-D", branch], shard.path);
     emitFor(deps, record, "branch-deleted", { branch, pullRequest: pull.url });
@@ -1383,7 +1392,7 @@ async function attemptRepair(
   if (commitsOn(worktrees[0]) === 0) return "the repair made no commits";
   record.state = "pushing";
   persist(deps, dir, record);
-  git([...gitAuthArgs(shard.source.repo, { token }), "push", "--quiet", "origin", pull.head], tree);
+  git(["push", "--quiet", "origin", pull.head], tree, gitAuthEnv(shard.source.repo, { token }));
   return null;
 }
 

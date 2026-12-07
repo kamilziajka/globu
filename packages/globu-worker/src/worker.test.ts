@@ -956,7 +956,9 @@ describe("once", () => {
     } finally {
       process.env.PATH = savedPath;
     }
-    expect(() => workerGit(["nope"], world.clones.backend)).toThrow(/Command failed/);
+    expect(() => workerGit(["nope"], world.clones.backend)).toThrow(
+      /^git nope failed: git: 'nope' is not a git command/
+    );
 
     world.config.notify.command = "notify-me";
     const calls: Calls = { gh: [], claude: [], setup: [] };
@@ -1681,7 +1683,7 @@ describe("once", () => {
     try {
       fs.rmSync(world.remotes.backend, { recursive: true, force: true });
       const run = await runWith(world, [issue("MR-1")], { commit: true });
-      expect(run.record?.reason).toContain("worker error: Command failed: git fetch --quiet");
+      expect(run.record?.reason).toContain("worker error: git fetch --quiet failed: fatal:");
       const failed = entries.find((entry) => entry.msg === "command" && entry.fields?.code !== 0);
       expect(failed?.fields).toMatchObject({ command: "git", args: ["fetch", "--quiet"], cwd: world.clones.backend });
       expect(failed?.fields?.stderr).toContain("does not appear to be a git repository");
@@ -1813,7 +1815,7 @@ describe("once", () => {
     endedGit.status = 128;
     try {
       const failed = await runWith(world, [issue("MR-8")], { commit: true, handback: true });
-      expectReleased(failed.jira, failed.record as RunRecord, "worker error: Command failed: git");
+      expectReleased(failed.jira, failed.record as RunRecord, "worker error: git push --quiet -u origin agent/MR-8-");
     } finally {
       endedGit.when = null;
       endedGit.status = 3221225794;

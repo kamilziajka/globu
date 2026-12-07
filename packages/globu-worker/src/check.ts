@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { gitAuthArgs, resolveAll } from "../../globu-core/src/index.js";
+import { gitAuthEnv, resolveAll } from "../../globu-core/src/index.js";
 import { VERSION } from "../../knowledge-base/src/index.js";
 import { LONGEST_TIMEOUT_MS } from "./claude.js";
 import {
@@ -17,7 +17,7 @@ import {
 import { notStarted } from "./exec.js";
 import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { isStatusId, type JiraIssueType } from "./jira.js";
-import { log } from "./logger.js";
+import { log, scrub } from "./logger.js";
 import { deliveryShards, layoutOf, overrideNotes, searchJql } from "./projects.js";
 import { isTerminal, loadRuns } from "./runs.js";
 import { NO_SHELL, setupShell } from "./shell.js";
@@ -70,10 +70,10 @@ async function githubProbe(deps: WorkerDeps): Promise<Found> {
   for (const shard of targets) {
     const repo = shard.source.repo;
     if (repo === null) throw new Error(`shard "${shard.id}" has no repository URL, the worker cannot push to it`);
-    const remote = await deps.run("git", [...gitAuthArgs(repo, { token }), "ls-remote", "--heads", repo], {
-      env: deps.env
+    const remote = await deps.run("git", ["ls-remote", "--heads", repo], {
+      env: { ...deps.env, ...gitAuthEnv(repo, { token }) }
     });
-    if (remote.code !== 0) throw new Error(`cannot read ${repo} with GH_TOKEN: ${remote.stderr.trim()}`);
+    if (remote.code !== 0) throw new Error(scrub(`cannot read ${repo} with GH_TOKEN: ${remote.stderr.trim()}`));
   }
   const name = login.stdout.trim();
   return { detail: `as ${name}, ${targets.length} repositories the worker delivers to readable`, short: name };
