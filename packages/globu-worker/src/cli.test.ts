@@ -444,6 +444,64 @@ describe("globu-worker", () => {
     expect(logs.join("")).not.toContain("sk-file-key");
   });
 
+  it("takes several --issue keys one after another, past a release and a failure, and exits with the worst", async () => {
+    const root = prepare();
+    const stored = new Map(
+      ["MR-1", "MR-2"].map((key) => [
+        key,
+        {
+          key,
+          summary: `Work ${key}`,
+          description: "",
+          labels: ["repo:backend"],
+          status: "To Do",
+          statusId: "1",
+          assignee: null as string | null,
+          comments: [] as JiraIssue["comments"],
+          fields: {}
+        }
+      ])
+    );
+    const known = (key: string) => {
+      const issue = stored.get(key);
+      if (issue === undefined) throw new Error(`no ${key}`);
+      return issue;
+    };
+    const jira: JiraClient = {
+      ...idleJira(),
+      issue: async (key) => structuredClone(known(key)),
+      assign: async (key, accountId) => {
+        known(key).assignee = accountId;
+      },
+      transitionTo: async (key, status) => {
+        known(key).status = status;
+      },
+      comment: async (key, body) => {
+        known(key).comments.push({ author: "Bot", created: "", body });
+      }
+    };
+    const run: Runner = async () => ({ code: 0, stdout: "", stderr: "", timedOut: false });
+    const io = captureIo(root);
+    const args = ["once", "--issue", "MR-1,MR-9", "--issue", "MR-2,MR-1", "--json"];
+    expect(await workerMain(args, io, env(), { ...quiet(), jira, run })).toBe(1);
+    expect(io.stdout.match(/^MR-\d\t\w+/gm)).toEqual([
+      "MR-1\tclaimed",
+      "MR-1\treleased",
+      "MR-2\tclaimed",
+      "MR-2\treleased"
+    ]);
+    expect(io.stderr).toContain("globu-worker: MR-9: no MR-9");
+    const json = JSON.parse(io.stdout.slice(io.stdout.indexOf("{\n")));
+    const runs: { key: string; endedAt: string; startedAt: string }[] = json.runs;
+    expect(runs.map((record) => record.key)).toEqual(["MR-1", "MR-2"]);
+    expect(runs[0].endedAt <= runs[1].startedAt).toBe(true);
+    expect(json.plan.map((entry: { key: string }) => entry.key)).toEqual(["MR-1", "MR-2"]);
+
+    const empty = captureIo(root);
+    expect(await workerMain(["once", "--issue", " ,"], empty, env(), { ...quiet(), jira, run })).toBe(1);
+    expect(empty.stderr).toContain('no issue key in " ,"');
+  });
+
   it("checks the configuration and every access, and exits 1 when one fails", async () => {
     const missing = captureIo(tempDir());
     expect(await workerMain(["check"], missing, env(), quiet())).toBe(1);
