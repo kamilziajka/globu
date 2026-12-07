@@ -78,6 +78,7 @@ const ClaudePart = z.strictObject({
   maxBudgetUsd: z.number().positive().optional(),
   allowedTools: z.array(Text).optional()
 });
+const Profiles = z.record(Text.regex(/^\S+$/), ClaudePart);
 const GitPart = z.strictObject({ branchPrefix: z.string().optional(), author: Author.optional() });
 const GithubPart = z.strictObject({ draft: z.boolean().optional(), labels: z.array(Text).optional() });
 const ShardPart = {
@@ -109,7 +110,8 @@ const SettingsPart = {
       maxBudgetUsd: z.number().positive().optional(),
       timeout: Duration.optional()
     })
-    .optional()
+    .optional(),
+  profiles: Profiles.optional()
 };
 const DefaultsSchema = z.strictObject(SettingsPart);
 const ProjectWorkerSchema = z.strictObject({
@@ -177,7 +179,8 @@ const JiraPart = {
   priorityLabel: Text.optional(),
   eligibleLabel: Text.default("agent-eligible"),
   blockedLabel: Text.default("agent-blocked"),
-  blockingLinks: z.array(Text).default(["Blocks"])
+  blockingLinks: z.array(Text).default(["Blocks"]),
+  profile: z.strictObject({ labelPrefix: Text.default("model:") }).prefault({})
 };
 const PollSchema = z.strictObject({ every: Duration.default(60_000) }).prefault({});
 const NotifySchema = z.strictObject({ command: Text.optional(), timeout: Duration.default(30_000) }).prefault({});
@@ -296,9 +299,47 @@ function issuesOf(error: z.ZodError): string {
   return error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("\n");
 }
 
-export function settingsFor(config: WorkerConfig, project: ServedProject, shard?: string): Settings {
+export type Profile = z.infer<typeof ClaudePart>;
+
+export const DEFAULT_MODEL = "Claude Code's default model";
+
+export const DEFAULT_PROFILES: Record<string, Profile> = {
+  fable: { model: "claude-fable-5-1" },
+  opus: { model: "claude-opus-5-5" },
+  sonnet: { model: "claude-sonnet-5-5" },
+  haiku: { model: "claude-haiku-5-5" }
+};
+
+export function profilesFor(config: WorkerConfig, project: ServedProject): Record<string, Profile> {
+  return { ...DEFAULT_PROFILES, ...config.defaults.profiles, ...project.worker.profiles };
+}
+
+export type PickedProfile = { name: string | null; problem: string | null };
+
+export function profileOf(config: WorkerConfig, project: ServedProject, labels: string[]): PickedProfile {
+  const { labelPrefix } = config.jira.profile;
+  const picked = labels.filter((label) => label.startsWith(labelPrefix));
+  const names = Object.keys(profilesFor(config, project));
+  const known = `the profiles are ${names.join(", ")}`;
+  if (picked.length > 1) {
+    return { name: null, problem: `the issue has ${picked.length} profile labels, ${picked.join(" and ")}: ${known}` };
+  }
+  if (picked.length === 0) return { name: null, problem: null };
+  const name = picked[0].slice(labelPrefix.length);
+  if (names.includes(name)) return { name, problem: null };
+  return { name: null, problem: `the label ${picked[0]} names no profile: ${known}` };
+}
+
+export function settingsFor(
+  config: WorkerConfig,
+  project: ServedProject,
+  shard?: string,
+  profile?: string | null
+): Settings {
   const { shards, ...block } = project.worker;
-  const merged = [block, shard === undefined ? undefined : shards?.[shard]].reduce(layered, { ...config.defaults });
+  const chosen = profile == null ? undefined : profilesFor(config, project)[profile];
+  const layers = [block, shard === undefined ? undefined : shards?.[shard], chosen && { claude: chosen }];
+  const merged = layers.reduce(layered, { ...config.defaults });
   if (isMapping(merged.followUps) && merged.followUps.issueType === undefined) delete merged.followUps;
   const parsed = SettingsSchema.safeParse(merged);
   if (!parsed.success) {

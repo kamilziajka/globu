@@ -10,11 +10,13 @@ import {
   latestRuns,
   loadRun,
   loadRuns,
+  modelName,
   newRun,
   newRunId,
   pruneRuns,
   type RunRecord,
   removeTree,
+  runModel,
   runsDir,
   type StoredRun,
   saveRun,
@@ -23,6 +25,31 @@ import {
 
 const NOW = new Date("2026-11-05T10:20:30.123Z");
 const IDENTITY = { jira: "Bot (a1)", github: null };
+
+describe("the model of a run", () => {
+  it("keeps the requested and the reported model and names them both when they differ", () => {
+    expect(runModel(undefined, null)).toBeUndefined();
+    expect(runModel(undefined, undefined)).toBeUndefined();
+    expect(runModel("opus", null)).toEqual({ requested: "opus" });
+    expect(runModel(undefined, "claude-opus-5-5")).toEqual({ reported: "claude-opus-5-5" });
+    const named = (requested?: string, reported?: string) =>
+      modelName({ ...newRun("MR-7", NOW, IDENTITY), model: runModel(requested, reported) });
+    expect(named()).toBeNull();
+    expect(named("opus")).toBe("opus");
+    expect(named(undefined, "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(named("claude-opus-5-5", "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(named("opus", "claude-opus-5-5")).toBe("opus (claude-opus-5-5)");
+  });
+
+  it("loads a record written before runs had a model", () => {
+    const home = tempDir();
+    const { model: _model, ...older } = newRun("MR-7", NOW, IDENTITY);
+    write(path.join(runsDir(home), older.id), "run.json", JSON.stringify(older));
+    const { record } = loadRun(home, older.id);
+    expect(record.model).toBeUndefined();
+    expect(modelName(record)).toBeNull();
+  });
+});
 
 describe("run records", () => {
   it("ends a run with the time and the wall time since its claim", () => {

@@ -104,7 +104,8 @@ describe("summarizeStream", () => {
       durationMs: 798_000,
       apiMs: 228_000,
       segments: 1,
-      usage: []
+      usage: [],
+      model: null
     });
   });
 
@@ -121,7 +122,8 @@ describe("summarizeStream", () => {
       durationMs: 0,
       apiMs: 0,
       segments: 1,
-      usage: []
+      usage: [],
+      model: null
     });
     expect(summarizeStream("").turns).toBe(0);
   });
@@ -283,5 +285,17 @@ describe("progressOf", () => {
       turns: 5,
       costUsd: 0.5
     });
+    const init = JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5" });
+    expect(progressOf(`${init}\n${assistant}`)).toEqual({ turns: 1, costUsd: 0, model: "claude-opus-5-5" });
+  });
+});
+
+describe("the model a stream reports", () => {
+  it("is the model of the last init event, or null when no init event names one", () => {
+    const init = (model?: string) => JSON.stringify({ type: "system", subtype: "init", model });
+    const other = JSON.stringify({ type: "system", subtype: "status", model: "elsewhere" });
+    expect(summarizeStream(`${init()}\n${other}`).model).toBeNull();
+    expect(summarizeStream(`${init("claude-opus-5-5")}\n${init()}`).model).toBe("claude-opus-5-5");
+    expect(summarizeStream(`${init("claude-opus-5-5")}\n${init("claude-sonnet-5-5")}`).model).toBe("claude-sonnet-5-5");
   });
 });

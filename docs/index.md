@@ -49,5 +49,6 @@ This is a plain [OKF](https://github.com/GoogleCloudPlatform/open-knowledge-form
 * [Claude Code hook contract](./claude-code-hooks.md) - the Claude Code behaviours the hooks and the worker rely on, which were measured in runs and which are untested
 * [Unattended runs](./unattended-runs.md) - how a Claude Code run away from a configured laptop, such as a GitHub Actions job, gets Globu's index, guard and write-back
 * [globu-worker](./worker.md) - the worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, `worker.yaml`, its commands, limits, locks, follow-ups and a run
+* [A worker that belongs to a team](./team-worker.md) - a recipe for a worker not tied to a person: bot accounts in Jira and GitHub, an API key, the team manifest, a systemd service, notifications to a channel and who may hand it issues
 * [Development](./development.md) - tooling, quality gates, tests, landing a change through a pull request, CI and releasing
 * [Update log](./log.md) - chronological history of changes to this base
