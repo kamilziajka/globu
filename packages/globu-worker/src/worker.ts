@@ -22,6 +22,7 @@ import {
   implementPrompt,
   progressOf,
   repairPrompt,
+  reviewPrompt,
   summarizeStream
 } from "./claude.js";
 import {
@@ -63,6 +64,7 @@ import {
 import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } from "./projects.js";
 import { type FollowUpState, followUpState, type PullRequest, readPullRequest, repoOf } from "./pulls.js";
 import { extractRefs } from "./refs.js";
+import { REVIEWED, type Review, readReview, reviewBrief } from "./reviews.js";
 import {
   type DeniedCall,
   deniedCalls,
@@ -113,7 +115,7 @@ export type LimitHold = {
   detail: Record<string, unknown>;
 };
 export type SaidHold = { current: LimitHold | null };
-export type OnceOptions = { dryRun?: boolean; issue?: string; repair?: string; hold?: SaidHold };
+export type OnceOptions = { dryRun?: boolean; issue?: string; repair?: string; review?: string; hold?: SaidHold };
 export type FollowUpRow = {
   run: string;
   key: string;
@@ -1056,13 +1058,16 @@ async function runOne(deps: WorkerDeps, candidate: Claimed, record: RunRecord, d
   }
 }
 
-const REPAIR_STATES: Partial<Record<RunState, string>> = { "handed-back": "repaired", released: "repair failed" };
+const CHILD_STATES: Record<ChildKind, Partial<Record<RunState, string>>> = {
+  repair: { "handed-back": "repaired", released: "repair failed" },
+  review: { "handed-back": "reviewed", released: "review failed" }
+};
 
 function describe(record: RunRecord): string {
   const reason = record.reason === null ? "" : `: ${record.reason.split("\n")[0]}`;
   const notes = outcomeNotes(record.outcome, record.check?.verdict);
   const met = notes.length === 0 ? "" : ` (${notes.join(", ")})`;
-  const state = record.repairOf === undefined ? record.state : REPAIR_STATES[record.state];
+  const state = record.repairOf === undefined ? record.state : CHILD_STATES[kindOf(record)][record.state];
   return `${record.key}\t${state}${met}${reason}${record.pullRequests.map((url) => ` ${url}`).join("")}`;
 }
 
@@ -1166,7 +1171,7 @@ async function reconcile(deps: WorkerDeps, me: JiraUser): Promise<void> {
     const claimed = project === null ? null : settingsFor(config, project).statuses.claimed;
     if (record.repairOf !== undefined) {
       record.state = "released";
-      record.reason = restarted("the worker restarted during this repair");
+      record.reason = restarted(`the worker restarted during this ${kindOf(record)}`);
       endRun(record, deps.now());
     } else if (claimed !== null && issue.assignee === me.accountId && sameStatus(issue, claimed)) {
       await release(deps, record, restarted("the worker restarted while this issue was claimed"));
@@ -1199,10 +1204,7 @@ function deleteBranch(deps: WorkerDeps, record: RunRecord, pull: PullRequest, to
   if (pull.state !== "MERGED" || pull.head !== record.branch) return;
   const branch = pull.head;
   try {
-    const shard = registry().all.find((entry) => sameRepo(entry.source.repo, repoOf(pull.url))) as
-      | PresentShard
-      | undefined;
-    if (shard === undefined) throw new Error(`no registered shard has the repository of ${pull.url}`);
+    const shard = shardOf(pull.url);
     const auth = gitAuthEnv(shard.source.repo, { token });
     git(["fetch", "--quiet", "--prune"], shard.path, auth);
     if (git(["branch", "--remotes", "--list", `origin/${branch}`], shard.path) !== "") {
@@ -1378,17 +1380,15 @@ function repairBrief(
   ].join("\n");
 }
 
-async function attemptRepair(
+function checkoutPull(
   deps: WorkerDeps,
   record: RunRecord,
   dir: string,
   shard: PresentShard,
   pull: PullRequest,
-  original: string,
   worktrees: Worktree[],
-  token: string,
   settings: Settings
-): Promise<string | null> {
+): string {
   fetchShard(shard);
   const tree = path.join(dir, "tree");
   git(["worktree", "add", "--quiet", "-B", pull.head, tree, `${ORIGIN}${pull.head}`], shard.path);
@@ -1400,6 +1400,39 @@ async function attemptRepair(
   } catch (err) {
     if (err instanceof MachineProblem) throw err;
   }
+  return tree;
+}
+
+function unfinished(record: RunRecord, tree: string, outcome: Outcome, settings: Settings): string | null {
+  const unstarted = machineFailure("claude", outcome);
+  if (unstarted !== null) return environmentProblem(record, unstarted);
+  if (outcome.timedOut) return `timed out after ${minutes(settings.timeout)}`;
+  if (conflictedFiles(tree).length > 0) return "conflicts are left unresolved";
+  if (fs.existsSync(git(["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"], tree))) {
+    return "the merge was not committed";
+  }
+  return null;
+}
+
+function pushPull(deps: WorkerDeps, record: RunRecord, dir: string, worktree: Worktree, token: string): void {
+  record.state = "pushing";
+  persist(deps, dir, record);
+  const auth = gitAuthEnv(worktree.shard.source.repo, { token });
+  git(["push", "--quiet", "origin", worktree.branch], worktree.tree, auth);
+}
+
+async function attemptRepair(
+  deps: WorkerDeps,
+  record: RunRecord,
+  dir: string,
+  shard: PresentShard,
+  pull: PullRequest,
+  original: string,
+  worktrees: Worktree[],
+  token: string,
+  settings: Settings
+): Promise<string | null> {
+  const tree = checkoutPull(deps, record, dir, shard, pull, worktrees, settings);
   const conflicted = conflictedFiles(tree);
   if (conflicted.length > 0 || pull.checks === "failing") {
     const failedSetup = await runSetup(deps, record, worktrees, settings);
@@ -1408,19 +1441,46 @@ async function attemptRepair(
     const handbackFile = path.join(dir, "handback.md");
     fs.writeFileSync(briefFile, repairBrief(pull, original, conflicted, handbackFile, settings));
     const outcome = await runClaude(deps, record, dir, tree, repairPrompt(briefFile, handbackFile), settings);
-    const unstarted = machineFailure("claude", outcome);
-    if (unstarted !== null) return environmentProblem(record, unstarted);
-    if (outcome.timedOut) return `timed out after ${minutes(settings.timeout)}`;
-    if (conflictedFiles(tree).length > 0) return "conflicts are left unresolved";
-    if (fs.existsSync(git(["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"], tree))) {
-      return "the merge was not committed";
-    }
+    const problem = unfinished(record, tree, outcome, settings);
+    if (problem !== null) return problem;
   }
   if (commitsOn(worktrees[0]) === 0) return "the repair made no commits";
-  record.state = "pushing";
-  persist(deps, dir, record);
-  git(["push", "--quiet", "origin", pull.head], tree, gitAuthEnv(shard.source.repo, { token }));
+  pushPull(deps, record, dir, worktrees[0], token);
   return null;
+}
+
+type Reviewed = { problem: string | null; handback: string | null };
+
+async function attemptReview(
+  deps: WorkerDeps,
+  record: RunRecord,
+  dir: string,
+  shard: PresentShard,
+  pull: PullRequest,
+  review: Review,
+  original: string,
+  worktrees: Worktree[],
+  token: string,
+  settings: Settings
+): Promise<Reviewed> {
+  const tree = checkoutPull(deps, record, dir, shard, pull, worktrees, settings);
+  const failedSetup = await runSetup(deps, record, worktrees, settings);
+  if (failedSetup !== null) return { problem: failedSetup, handback: null };
+  const briefFile = path.join(dir, "brief.md");
+  const handbackFile = path.join(dir, "handback.md");
+  const rules = [
+    bashRules(settings.claude.allowedTools),
+    ...backgroundRules(settings.claude.allowedTools, settings.timeout)
+  ];
+  const conflicted = conflictedFiles(tree);
+  fs.writeFileSync(briefFile, reviewBrief({ pull, review, conflicted, original, handbackFile, rules }));
+  const outcome = await runClaude(deps, record, dir, tree, reviewPrompt(briefFile, handbackFile), settings);
+  const handback = readHandback(handbackFile);
+  const problem = unfinished(record, tree, outcome, settings);
+  if (problem !== null) return { problem, handback };
+  if (handback === null) return { problem: "the review run wrote no handback", handback };
+  if (commitsOn(worktrees[0]) > 0) pushPull(deps, record, dir, worktrees[0], token);
+  return { problem: null, handback };
 }
 
 async function noteRepair(deps: WorkerDeps, url: string, token: string, body: string, label?: string): Promise<void> {
@@ -1469,6 +1529,104 @@ async function postUnposted(deps: WorkerDeps): Promise<void> {
   }
 }
 
+function shardOf(url: string): PresentShard {
+  const shard = registry().all.find((entry) => sameRepo(entry.source.repo, repoOf(url))) as PresentShard | undefined;
+  if (shard === undefined) throw new Error(`no registered shard has the repository of ${url}`);
+  return shard;
+}
+
+function childSettings(deps: WorkerDeps, original: RunRecord, shard: PresentShard): Settings {
+  return settingsFor(deps.config, requireProject(deps.config, original.key), shard.id, original.profile);
+}
+
+type ChildKind = "repair" | "review";
+
+function kindOf(record: RunRecord): ChildKind {
+  return record.review === true ? "review" : "repair";
+}
+
+function childRun(
+  deps: WorkerDeps,
+  original: RunRecord,
+  shard: PresentShard,
+  url: string,
+  identity: RunRecord["identity"],
+  kind: ChildKind
+) {
+  const earlier = loadRuns(deps.home).filter(
+    (stored) => stored.record.repairOf === original.id && kindOf(stored.record) === kind
+  );
+  const attempt = earlier.length + 1;
+  const record = newRun(original.key, deps.now(), identity);
+  record.id = newRunId(`${original.key}-${kind}-${attempt}`, deps.now());
+  record.repairOf = original.id;
+  if (kind === "review") record.review = true;
+  record.shard = shard.id;
+  if (original.profile !== undefined) record.profile = original.profile;
+  record.pullRequests = [url];
+  const dir = path.join(runsDir(deps.home), record.id);
+  persist(deps, dir, record);
+  return { record, dir, attempt };
+}
+
+function reviewComment(handback: string | null, run: string): string {
+  return handback === null ? run : `${handback}\n\n---\n\n${run}`;
+}
+
+export async function reviewPullRequest(
+  deps: WorkerDeps,
+  url: string,
+  identity: RunRecord["identity"]
+): Promise<RunRecord | null> {
+  const token = deps.secrets.githubToken;
+  if (token === null) throw new Error("set GH_TOKEN to act on reviews");
+  const original = openRuns(deps.home).find(({ record }) => record.pullRequests.includes(url));
+  if (original === undefined) throw new Error(`${url} is not a pull request of a handed-back run of this worker`);
+  const shard = shardOf(url);
+  const settings = childSettings(deps, original.record, shard);
+  const pull = await readPullRequest(deps, url, token);
+  if (pull.state !== "OPEN") throw new Error(`${url} is ${pull.state.toLowerCase()}, only an open one can be reviewed`);
+  const review = await readReview(deps, url, token);
+  if (review.inline.length === 0 && review.summary === null) {
+    deps.io.out(`${original.record.key}\tno review comments to answer on ${url}`);
+    return null;
+  }
+  const { record, dir, attempt } = childRun(deps, original.record, shard, url, identity, "review");
+  record.branch = pull.head;
+  emitFor(deps, record, "review", { pullRequest: url, attempt, comments: review.inline.length });
+  const worktrees: Worktree[] = [];
+  let reviewed: Reviewed;
+  try {
+    reviewed = await attemptReview(deps, record, dir, shard, pull, review, original.dir, worktrees, token, settings);
+  } catch (err) {
+    reviewed = { problem: failureOf(record, err), handback: null };
+  } finally {
+    discard(dir, worktrees);
+  }
+  endRun(record, deps.now());
+  const run = footer(record, deps.now());
+  const { problem, handback } = reviewed;
+  if (problem === null) {
+    record.state = "handed-back";
+    emitFor(deps, record, "reviewed", { pullRequest: url });
+    await deliver(deps, dir, record, [
+      { on: "pull", target: url, body: `${REVIEWED}\n\n${reviewComment(handback, run)}` },
+      { on: "issue", target: record.key, body: `Acted on the review of ${url}.\n\n${reviewComment(handback, run)}` }
+    ]);
+  } else {
+    record.state = "released";
+    record.reason = problem;
+    emitFor(deps, record, "review-failed", { pullRequest: url, reason: problem });
+    const body = `The Globu worker could not act on the review of ${url}: ${problem}. Its findings are still open.\n\n${reviewComment(handback, run)}`;
+    await deliver(deps, dir, record, [
+      { on: "pull", target: url, body },
+      { on: "issue", target: record.key, body }
+    ]);
+  }
+  persist(deps, dir, record);
+  return record;
+}
+
 export async function repairPullRequest(
   deps: WorkerDeps,
   url: string,
@@ -1478,20 +1636,10 @@ export async function repairPullRequest(
   if (token === null) throw new Error("set GH_TOKEN to repair pull requests");
   const original = openRuns(deps.home).find(({ record }) => record.pullRequests.includes(url));
   if (original === undefined) throw new Error(`no open run of the worker has ${url}`);
-  const shard = registry().all.find((entry) => sameRepo(entry.source.repo, repoOf(url))) as PresentShard | undefined;
-  if (shard === undefined) throw new Error(`no registered shard has the repository of ${url}`);
-  const project = requireProject(deps.config, original.record.key);
-  const settings = settingsFor(deps.config, project, shard.id, original.record.profile);
+  const shard = shardOf(url);
+  const settings = childSettings(deps, original.record, shard);
   const failures = original.record.followUp?.repairs ?? 0;
-  const attempt = loadRuns(deps.home).filter((stored) => stored.record.repairOf === original.record.id).length + 1;
-  const record = newRun(original.record.key, deps.now(), identity);
-  record.id = newRunId(`${original.record.key}-repair-${attempt}`, deps.now());
-  record.repairOf = original.record.id;
-  record.shard = shard.id;
-  if (original.record.profile !== undefined) record.profile = original.record.profile;
-  record.pullRequests = [url];
-  const dir = path.join(runsDir(deps.home), record.id);
-  persist(deps, dir, record);
+  const { record, dir, attempt } = childRun(deps, original.record, shard, url, identity, "repair");
   emitFor(deps, record, "repair", { pullRequest: url, attempt });
   const worktrees: Worktree[] = [];
   let problem: string | null;
@@ -1626,6 +1774,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
   }
   const say = (type: EventType, fields: Record<string, unknown>, said: Said = {}) =>
     emit(type, fields, deps.now(), { ...said, stored: !dryRun });
+  const asked = options.repair ?? options.review;
   const hold = limitHold(deps);
   const said = options.hold?.current ?? null;
   if (options.hold !== undefined) options.hold.current = hold;
@@ -1634,23 +1783,27 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
       say("waiting", { ...hold.detail, limit: hold.kind }, { msg: `${hold.kind} reached`, level: "warn" });
       io.out(hold.line);
     }
-    if (!dryRun && options.issue === undefined && options.repair === undefined) await followUps(deps, true);
+    if (!dryRun && options.issue === undefined && asked === undefined) await followUps(deps, true);
     return { runs: [], plan: [] };
   }
   if (said !== null) {
     say("resumed", { limit: said.kind }, { msg: "hold over" });
     io.out(`the ${said.kind} no longer holds, claiming again`);
   }
-  if (options.repair !== undefined) {
-    const url = options.repair;
-    const original = openRuns(home).find(({ record }) => record.pullRequests.includes(url));
+  if (asked !== undefined) {
+    const kind: ChildKind = options.repair === undefined ? "review" : "repair";
+    const original = openRuns(home).find(({ record }) => record.pullRequests.includes(asked));
     const project = original === undefined ? null : projectFor(config, original.record.key);
     const held = project === null ? null : holds.take(project);
     if (held !== null) {
-      io.out(`repair waiting on ${held}`);
+      io.out(`${kind} waiting on ${held}`);
       return { runs: [], plan: [] };
     }
-    const record = await repairPullRequest(deps, url, identity);
+    const record =
+      kind === "repair"
+        ? await repairPullRequest(deps, asked, identity)
+        : await reviewPullRequest(deps, asked, identity);
+    if (record === null) return { runs: [], plan: [] };
     io.out(describe(record));
     return { runs: [record], plan: [] };
   }

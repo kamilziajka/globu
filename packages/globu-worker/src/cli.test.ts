@@ -254,6 +254,10 @@ describe("globu-worker", () => {
     const args = ["once", "--repair", "https://github.com/acme/backend/pull/9"];
     expect(await workerMain(args, repair, env(), { ...quiet(), jira: idleJira() })).toBe(1);
     expect(repair.stderr).toContain("set GH_TOKEN to repair pull requests");
+    const review = captureIo(root);
+    const reviewArgs = ["once", "--review", "https://github.com/acme/backend/pull/9"];
+    expect(await workerMain(reviewArgs, review, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+    expect(review.stderr).toContain("set GH_TOKEN to act on reviews");
   });
 
   it("serves a session with poll, claim, finish and release", async () => {

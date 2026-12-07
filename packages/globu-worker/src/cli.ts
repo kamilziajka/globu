@@ -282,10 +282,12 @@ export async function workerMain(
     .option("--dry-run", "print what would be claimed and why, touching nothing")
     .option("--issue <key>", "take this issue instead of polling")
     .option("--repair <url>", "repair this pull request of the worker instead of polling")
+    .option("--review <url>", "fix the open review findings on this pull request of the worker instead of polling")
     .option("--json", "print machine-readable JSON")
-    .action(async (options: { dryRun?: boolean; issue?: string; repair?: string; json?: boolean }) => {
+    .action(async (options: { dryRun?: boolean; issue?: string; repair?: string; review?: string; json?: boolean }) => {
       const deps = ownDeps();
-      const cycle = () => once(deps, { dryRun: options.dryRun, issue: options.issue, repair: options.repair });
+      const { dryRun, issue, repair, review } = options;
+      const cycle = () => once(deps, { dryRun, issue, repair, review });
       const result = options.dryRun ? await cycle() : await owning(deps, "once", awake, cycle);
       if (options.dryRun && options.issue === undefined && result.plan.length > 0) {
         io.out(nextCycle(deps.config, result.plan));

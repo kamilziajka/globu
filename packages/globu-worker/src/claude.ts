@@ -55,6 +55,10 @@ export function repairPrompt(briefFile: string, handbackFile: string): string {
   return `Repair the pull request described in ${briefFile}: resolve what it lists, run the tests and commit. Write a short note on what you did to ${handbackFile}.`;
 }
 
+export function reviewPrompt(briefFile: string, handbackFile: string): string {
+  return `Act on the review findings described in ${briefFile}: judge each one, fix what is real, run the tests and commit. Write the handback to ${handbackFile}, naming what you fixed and which findings you did not act on and why.`;
+}
+
 export type ClaudeSummary = {
   subtype: string | null;
   isError: boolean;
