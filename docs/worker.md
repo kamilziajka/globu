@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T21:50:55Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T22:37:54Z }
 ---
 
 # globu-worker
