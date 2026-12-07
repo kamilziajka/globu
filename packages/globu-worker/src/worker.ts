@@ -1489,6 +1489,7 @@ async function attemptReview(
   settings: Settings
 ): Promise<Reviewed> {
   const tree = checkoutPull(deps, record, dir, shard, pull, worktrees, settings);
+  const conflicted = settleStampConflicts(tree, settings);
   const failedSetup = await runSetup(deps, record, worktrees, settings);
   if (failedSetup !== null) return { problem: failedSetup, handback: null };
   const briefFile = path.join(dir, "brief.md");
@@ -1497,7 +1498,6 @@ async function attemptReview(
     bashRules(settings.claude.allowedTools),
     ...backgroundRules(settings.claude.allowedTools, settings.timeout)
   ];
-  const conflicted = settleStampConflicts(tree, settings);
   fs.writeFileSync(briefFile, reviewBrief({ pull, review, conflicted, original, handbackFile, rules }));
   const outcome = await runClaude(deps, record, dir, tree, reviewPrompt(briefFile, handbackFile), settings, []);
   const handback = readHandback(handbackFile);

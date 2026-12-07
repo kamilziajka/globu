@@ -3,7 +3,7 @@ import { blockersOf, type Fetch, type JiraIssue, jiraClient } from "./jira.js";
 
 type Call = { method: string; url: string; body: unknown; authorization: string };
 
-function fakeFetch(routes: Record<string, { status?: number; body?: unknown }>) {
+function fakeFetch(routes: Record<string, { status?: number; body?: unknown; headers?: Record<string, string> }>) {
   const calls: Call[] = [];
   const fetchFn: Fetch = async (url, init) => {
     const path = url
@@ -19,7 +19,7 @@ function fakeFetch(routes: Record<string, { status?: number; body?: unknown }>) 
     const match = routes[route];
     if (match === undefined) return new Response("no such route", { status: 404 });
     const text = match.body === undefined ? "" : JSON.stringify(match.body);
-    return new Response(text, { status: match.status ?? 200 });
+    return new Response(text, { status: match.status ?? 200, headers: match.headers });
   };
   return { fetchFn, calls };
 }
@@ -66,6 +66,15 @@ describe("jiraClient", () => {
     expect(await client.myself()).toEqual({ accountId: "a1", displayName: "Bot" });
     expect(calls[0].authorization).toBe(`Basic ${Buffer.from("bot@acme.example:secret").toString("base64")}`);
     expect(calls[0].url).toBe("https://acme.atlassian.net/rest/api/2/myself");
+  });
+
+  it("passes on the Date header of the /myself response", async () => {
+    const date = "Mon, 07 Dec 2026 21:00:00 GMT";
+    const { fetchFn } = fakeFetch({
+      "GET /myself": { body: { accountId: "a1", displayName: "Bot" }, headers: { Date: date } }
+    });
+    const client = jiraClient("https://acme.atlassian.net", "e", "t", fetchFn);
+    expect(await client.myself()).toEqual({ accountId: "a1", displayName: "Bot", date });
   });
 
   it("searches and reads issues into the worker's shape", async () => {
