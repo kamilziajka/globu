@@ -2,6 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, its commands, limits, locks, follow-ups and a run"
+generated: { by: "globu/1.4.0", at: 2026-12-07T15:24:53Z }
 ---
 
 # globu-worker
@@ -301,6 +302,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `finish <run-id> [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason |
 | `release <run-id> --reason <text> [--json]` | Give a prepared run's issue back with that reason and remove its worktrees |
 | `events [--since <seq>] [--issue <key>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. Reads only the worker's home and needs no `worker.yaml` or secrets |
+| `status [--json]` | Says whether a command that cycles holds `worker.lock` in the home, which one with its pid, host and start time, and what holds it from claiming: the day cap or the subscription limit with when it ends, or the open pull request cap of its last cycle. Also the projects the home serves, the time of the last cycle and, when no worker runs, the last stop of the loop with its reason. Exits 0 while a worker cycles and claims, 75 while one cycles but is held and 69 when none runs. Reads only the worker's home and needs no secrets, see [status](#status) |
 | `hold <resource>[,<resource>] [--wait <duration>] -- <command> [args]` | Takes the lock files of those [exclusive resources](#exclusive-resources), runs the command and deletes them when it ends, passing its exit code through. Needs no `worker.yaml` or secrets. See [hold](#hold) |
 
 Every command takes `--log-level` before its name, as in `globu-worker --log-level debug start`.
@@ -687,6 +689,31 @@ ssh desktop globu-worker events --follow --issue KLAYBOY-124 --since 411
 
 After a dropped connection, run it again with `--since` and the number of the last line it printed: no event is printed twice and none is missed. That holds while one worker process stores events at a time: a session command run beside the loop takes no lock, so two events could share a number or be stored out of order and a follower could skip one. The `issue-supervise` skill in [plugin skills](./skills.md#issue-supervise) does this from a Claude Code session on another machine.
 
+### Status
+
+`globu-worker status` answers the first question of a session that hands work to the worker: does a worker cycle on this home, and what keeps it from claiming. It touches nothing, so it runs over SSH as `<remote> status` like `events`:
+
+```
+worker	running globu-worker run, pid 4242 on desk since 2026-12-07T08:00:00.000Z
+home	/home/agent/.globu/worker
+projects	klayboy, mercastra
+last cycle	2026-12-07T14:59:02.118Z
+hold	subscription limit reached: the subscription's five-hour window is at 72 %, the limit is 70 %, it resets at 2026-12-07 18:00 UTC
+cycling, held by the subscription limit until 2026-12-07 18:00 UTC
+```
+
+| Line | Where it comes from |
+|---|---|
+| `worker` | `worker.lock`, see [one process per home](#one-process-per-home): the command that holds it, its pid, host and start time. A lock whose pid is gone on this host is stale and reads `not running, worker.lock of ... is stale`. A lock file that cannot be read counts as held, as it does for the worker |
+| `projects` | The projects `worker.yaml` serves. When it cannot be read the line says why, and the day cap and the subscription limit are left out |
+| `last cycle` | The time of the last `cycle` event, or of the last `waiting` event without a key, which a held cycle writes |
+| `hold` | One line per hold. The day cap from the cost of today's runs against `limits.dayUsd`, which resets at midnight UTC. The subscription limit from `subscription.json` against `limits.subscription`, with the window's reset time; while `ANTHROPIC_API_KEY` is set, in the environment or in `secrets.env`, the runs bill the API and the figures are ignored, as the worker does. The open pull request cap when the last cycle of the running worker held on it, with the time of that cycle |
+| `stopped` | When no worker runs: the last `stopped` event, unless a cycle came after it, with its reason and whether it was a machine problem or a signal |
+
+The last line is the verdict, and the exit code names it: 0 `cycling and claiming`, 75 `cycling, held by ...` and 69 `not running`. A pick mode session holds the lock too, so it reads as cycling even though it claims only on Enter. `--json` prints one object with the same facts: `state` (`claiming`, `held` or `not running`), `running`, `lock`, `staleLock`, `projects`, `configError` when `worker.yaml` could not be read, `lastCycle`, `holds` with `kind`, `reason`, `until` and, for the open pull request cap, `since`, and `stop`.
+
+The command reads `worker.yaml`, `manifest.yaml`, `subscription.json`, `secrets.env` for `ANTHROPIC_API_KEY` only, the run records and the logs. It needs no Jira or GitHub secret and no network.
+
 ## Logs and diagnostics
 
 The worker writes `logs/worker-YYYY-MM-DD.log` in its home, one JSON object per line with `time`, `level` and `msg`, plus `run` and other fields where they apply. A line that is an [event](#events) also has `seq` and `type` and is written whatever the level, so the log is the event store. Its `msg` is the name the line had before events existed (`handed back`, `branch deleted`, `repair failed`, `notify failed`, `stopping`, `day cap reached`, `hold over`, `holding`), so a search of old and new logs by `msg` finds both. New with events: `setup` is logged at the start and at the end of a command and `running` again while Claude runs. `pushing`, `conflict`, `checks-failing`, `needs-human` and `stopped` (for a signal) are lines of their own. `--log-level` or `GLOBU_LOG_LEVEL` picks `error`, `warn`, `info` (the default) or `debug`. `info` records each cycle, claim, setup command, run start, release and handback; `warn` the start of a hold on the day cap or the subscription limit and failed checks; `error` a failed cycle or release. `debug` adds every command the worker runs (git, gh, claude, setup) with its arguments, working directory, exit code, duration and the last lines of stderr, every Jira call with its method, path, status and duration and every check. Before a line is written, each secret value from the environment and `secrets.env` and every git `extraheader` is replaced with `[redacted]`.
@@ -701,7 +728,7 @@ A service manager can tell a stop for a machine problem by its exit code, 69, an
 
 ### One process per home
 
-The commands that cycle, `once` (not `--dry-run`), `retry`, `run` and `start` in either mode, take `worker.lock` in the home for as long as they run, pick mode for its whole session, since its background refresh settles merged pull requests. A second such command on the same home exits 1 with `another globu-worker cycles on <home>: worker (held by globu-worker start --mode pick, pid ... on ... since ...)`. Read-only commands, `why`, `poll`, `diagnostics` and a dry run, never take it. The lock follows the rules of the [exclusive resources](#exclusive-resources): one that a crashed process left behind goes stale by its pid. Without it, a pick mode left open beside a `once` settled the same merge twice on 2026-11-15 and a process kept deciding with the `worker.yaml` it had read the day before.
+The commands that cycle, `once` (not `--dry-run`), `retry`, `run` and `start` in either mode, take `worker.lock` in the home for as long as they run, pick mode for its whole session, since its background refresh settles merged pull requests. A second such command on the same home exits 1 with `another globu-worker cycles on <home>: worker (held by globu-worker start --mode pick, pid ... on ... since ...)`. Read-only commands, `why`, `poll`, `status`, `diagnostics` and a dry run, never take it, and `status` reads it to say [which command cycles](#status). The lock follows the rules of the [exclusive resources](#exclusive-resources): one that a crashed process left behind goes stale by its pid. Without it, a pick mode left open beside a `once` settled the same merge twice on 2026-11-15 and a process kept deciding with the `worker.yaml` it had read the day before.
 
 What the consuming project needs in Jira: a status a person moves an issue into as the act of delegation, an eligibility label and, in a project with more than one shard, a repository marker per issue. `delegate` sets the label and the marker from a terminal. The Claude Code behaviours the worker relies on and which were tested are in the [hook contract](./claude-code-hooks.md).
 
