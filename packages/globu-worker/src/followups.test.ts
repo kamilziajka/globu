@@ -44,7 +44,7 @@ type Script = {
 };
 type Calls = {
   gh: string[][];
-  claude: { cwd: string; env: NodeJS.ProcessEnv; prompt: string }[];
+  claude: { cwd: string; env: NodeJS.ProcessEnv; prompt: string; args: string[] }[];
   notices: string[][];
 };
 
@@ -69,7 +69,7 @@ function runner(script: Script, calls: Calls): Runner {
       return { code: 0, stdout: "", stderr: "", timedOut: false };
     }
     const cwd = options.cwd as string;
-    calls.claude.push({ cwd, env: options.env as NodeJS.ProcessEnv, prompt: args[1] });
+    calls.claude.push({ cwd, env: options.env as NodeJS.ProcessEnv, prompt: args[1], args });
     const mode = script.claude ?? "nothing";
     await script.during?.();
     if (mode === "missing") return { code: null, stdout: "", stderr: "", timedOut: false, startError: "ENOENT" };
@@ -270,6 +270,19 @@ describe("following pull requests", () => {
     expect(fake.comments[0]).toContain(`Repaired ${setup.url}.`);
     expect(original(setup).followUp).toBeUndefined();
     expect(io.stdout).toContain("holding new issues: 1 pull requests open, the cap is 1");
+    expect(calls.claude[0].args).not.toContain("--model");
+    expect(repair.profile).toBeUndefined();
+  });
+
+  it("repairs with the profile of the run that opened the pull request", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const stored = original(setup);
+    stored.profile = "fable";
+    saveRun(path.join(setup.home, "runs", stored.id), stored);
+    const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url) }, claude: "resolve" });
+    const record = (await once(worker, { repair: setup.url })).runs[0];
+    expect(record).toMatchObject({ state: "handed-back", profile: "fable" });
+    expect(calls.claude[0].args.join(" ")).toContain("--model claude-fable-5-1");
   });
 
   it("leaves repairs alone while another process holds an exclusive resource", async () => {

@@ -1,6 +1,15 @@
 import path from "node:path";
 import { resolveAll } from "../../globu-core/src/index.js";
-import { projectFor, projectOf, requireProject, type ServedProject, settingsFor } from "./config.js";
+import {
+  DEFAULT_MODEL,
+  profileOf,
+  profilesFor,
+  projectFor,
+  projectOf,
+  requireProject,
+  type ServedProject,
+  settingsFor
+} from "./config.js";
 import { type Gap, gapText, overlapping, type RunGap, readGaps, runGap, runGapText, WHY_WINDOW_MS } from "./gaps.js";
 import { type JiraIssue, matchesStatus } from "./jira.js";
 import { searchFilter, searchJql, targetOf } from "./projects.js";
@@ -13,6 +22,7 @@ import {
   dryRunAction,
   followUps,
   markerShard,
+  modelLine,
   type OnceResult,
   OPEN_FOLLOW_UPS,
   once,
@@ -37,6 +47,8 @@ export type WhyReport = {
   shard: string | null;
   target: string | null;
   deliverable: boolean;
+  profile: string | null;
+  model: string | null;
   assignee: string | null;
   waiting: { key: string; status: string }[];
   holds: Hold[];
@@ -190,6 +202,7 @@ function whyLines(report: WhyReport, blockedLabel: string, search: string): stri
       ? [`blocked\t${blockedLabel} is set, \`globu-worker retry ${key}\` removes it and runs it`]
       : []),
     `marker\t${marker}`,
+    ...(report.model === null ? [] : [`model\t${report.model}`]),
     `assignee\t${report.assignee ?? "none"}`,
     `blockers\t${waiting === "" ? "none open" : `waiting on ${waiting}`}`,
     `limits\t${report.holds.length === 0 ? "none hold it" : report.holds.map((hold) => hold.detail).join("; ")}`,
@@ -235,7 +248,11 @@ export async function why(deps: WorkerDeps, key: string): Promise<WhyReport> {
     status: blocker.status
   }));
   const held = await holds(deps, issue.key, target, matches && waiting.length === 0);
-  const action = dryRunAction(candidate);
+  const action = dryRunAction(config, candidate);
+  const model =
+    candidate.project === null
+      ? null
+      : (profileOf(config, candidate.project, issue.labels).problem ?? modelLine(config, candidate) ?? DEFAULT_MODEL);
   const report: WhyReport = {
     key: issue.key,
     summary: issue.summary,
@@ -245,6 +262,8 @@ export async function why(deps: WorkerDeps, key: string): Promise<WhyReport> {
     shard,
     target,
     deliverable: target !== null,
+    profile: candidate.profile,
+    model,
     assignee: issue.assignee,
     waiting,
     holds: held,
@@ -287,17 +306,25 @@ async function matchesSoon(deps: WorkerDeps, key: string, wait: (ms: number) => 
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+export type DelegateOptions = { repo?: string; model?: string };
+
 export async function delegate(
   deps: WorkerDeps,
   key: string,
-  shard: string | undefined,
+  options: DelegateOptions,
   wait: (ms: number) => Promise<void> = pause
 ): Promise<DelegateResult> {
   const { config, jira, io } = deps;
+  const { repo: shard, model } = options;
   const issue = await jira.issue(key);
-  const target = targetOf(requireProject(config, issue.key), shard ?? null, resolveAll().shards);
+  const project = requireProject(config, issue.key);
+  const target = targetOf(project, shard ?? null, resolveAll().shards);
   if (target.shard === null) {
     throw new Error(shard === undefined ? `${target.problem}, pass --repo <shard>` : target.problem);
+  }
+  const names = Object.keys(profilesFor(config, project));
+  if (model !== undefined && !names.includes(model)) {
+    throw new Error(`no profile is named ${model}, the profiles are ${names.join(", ")}`);
   }
   const marker = config.jira.repository;
   if (shard === undefined) {
@@ -311,12 +338,21 @@ export async function delegate(
   } else {
     await jira.setField(issue.key, marker.field, shard);
   }
+  if (model !== undefined) {
+    const { labelPrefix } = config.jira.profile;
+    const wanted = `${labelPrefix}${model}`;
+    for (const label of issue.labels.filter((entry) => entry.startsWith(labelPrefix) && entry !== wanted)) {
+      await jira.removeLabel(issue.key, label);
+    }
+    await jira.addLabel(issue.key, wanted);
+  }
   await jira.addLabel(issue.key, config.jira.eligibleLabel);
   const matches = await matchesSoon(deps, issue.key, wait);
   const search = searchName(deps);
   const next = matches
     ? `matches ${search}`
     : `does not match ${search} after ${SEARCH_LAG_MS / 1000} s, \`globu-worker why ${issue.key}\` says why`;
-  io.out(`${issue.key}\tdelegated to ${target.shard}, ${next}`);
+  const profile = model === undefined ? "" : ` with the profile ${model}`;
+  io.out(`${issue.key}\tdelegated to ${target.shard}${profile}, ${next}`);
   return { key: issue.key, shard: target.shard, matches };
 }
