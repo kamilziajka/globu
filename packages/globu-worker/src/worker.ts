@@ -95,6 +95,7 @@ import {
   type UnpostedComment
 } from "./runs.js";
 import { NO_SHELL, setupShell } from "./shell.js";
+import { settledStamps } from "./stamps.js";
 import { currentUsage, holdReason, overLimit, recordUsage, resetTime } from "./subscription.js";
 
 export type WorkerDeps = {
@@ -1368,6 +1369,21 @@ function conflictedFiles(tree: string): string[] {
     .filter((line) => line !== "");
 }
 
+function settleStampConflicts(tree: string, settings: Settings): string[] {
+  const conflicted = conflictedFiles(tree);
+  const docs = conflicted.filter((file) => file.endsWith(".md") && fs.existsSync(path.join(tree, file)));
+  const settled = docs.filter((file) => {
+    const text = settledStamps(fs.readFileSync(path.join(tree, file), "utf8"));
+    if (text !== null) fs.writeFileSync(path.join(tree, file), text);
+    return text !== null;
+  });
+  if (settled.length === 0) return conflicted;
+  git(["add", "--", ...settled], tree);
+  const left = conflictedFiles(tree);
+  if (left.length === 0) git([...authorArgs(settings.git), "commit", "--quiet", "--no-edit", "--no-verify"], tree);
+  return left;
+}
+
 function repairBrief(
   pull: PullRequest,
   original: string,
@@ -1425,7 +1441,7 @@ async function attemptRepair(
   } catch (err) {
     if (err instanceof MachineProblem) throw err;
   }
-  const conflicted = conflictedFiles(tree);
+  const conflicted = settleStampConflicts(tree, settings);
   if (conflicted.length > 0 || pull.checks === "failing") {
     const failedSetup = await runSetup(deps, record, worktrees, settings);
     if (failedSetup !== null) return failedSetup;
