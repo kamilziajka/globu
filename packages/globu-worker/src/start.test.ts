@@ -45,7 +45,9 @@ function jira(issues: JiraIssue[], overrides: Partial<JiraClient> = {}): JiraCli
     transitionTo: async (key, status) => {
       get(key).status = status;
     },
-    comment: async () => {},
+    comment: async (key, body) => {
+      get(key).comments.push({ author: "Bot", created: "", body });
+    },
     addLabel: async (key, label) => {
       get(key).labels.push(label);
     },
