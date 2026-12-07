@@ -16,9 +16,16 @@ export function markToken(body: string): string | null {
 }
 
 export function firstClaim(comments: JiraComment[], token: string): boolean {
-  const own = comments.findIndex((comment) => markToken(comment.body) === token);
-  if (own === -1) return false;
-  const before = comments[own - 1];
-  if (before === undefined || markToken(before.body) === null) return true;
-  return Date.parse(comments[own].created) - Date.parse(before.created) > CLAIM_WINDOW_MS;
+  let winner: JiraComment | null = null;
+  for (const comment of comments) {
+    const mark = markToken(comment.body);
+    if (mark === null) {
+      winner = null;
+      continue;
+    }
+    const won = winner === null || Date.parse(comment.created) - Date.parse(winner.created) > CLAIM_WINDOW_MS;
+    if (won) winner = comment;
+    if (mark === token) return won;
+  }
+  return false;
 }

@@ -43,4 +43,10 @@ describe("firstClaim", () => {
     expect(firstClaim([at(0, other), at(0, own)], "bb")).toBe(true);
     expect(firstClaim([at(0, other)], "aa")).toBe(false);
   });
+
+  it("counts only marks that won, so a stale mark holds an issue for the window and no longer", () => {
+    const lost = claimMark("MR-7-z", "mac", "cc").body;
+    expect(firstClaim([at(0, other), at(5, lost), at(9, own)], "aa")).toBe(false);
+    expect(firstClaim([at(0, other), at(5, lost), at(11, own)], "aa")).toBe(true);
+  });
 });

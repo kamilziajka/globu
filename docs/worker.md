@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T18:08:07Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T18:10:26Z }
 ---
 
 # globu-worker
@@ -526,7 +526,7 @@ Every footer, in the pull request body and in the Jira comment, names the run id
 
 ### Two workers on one account
 
-Workers share nothing but Jira, and two of them may act as the same Jira account, such as one on a Mac and one on a Windows desktop with the same `worker.yaml`. The assignee then cannot tell them apart, so a claim starts with a mark: a comment `Claimed by the Globu worker on <host> for run <run-id> (claim <token>).`, with a random token of the attempt. The worker posts it, reads the issue back and goes on only when its own mark is the first one: the comment right before it is not another worker's mark posted less than ten minutes earlier. Only then does it assign the issue and move it to `statuses.claimed`. A mark from an earlier attempt that a release or a handback comment followed, or one older than ten minutes, does not count. The worker that loses says `skipped, claimed by someone else` and leaves the issue alone: no transition, no unassign, no `blockedLabel`. Its mark stays on the issue as a record of the attempt. `claim` from a session marks the same way and fails with `<KEY> is claimed by someone else` when it loses.
+Workers share nothing but Jira, and two of them may act as the same Jira account, such as one on a Mac and one on a Windows desktop with the same `worker.yaml`. The assignee then cannot tell them apart, so a claim starts with a mark: a comment `Claimed by the Globu worker on <host> for run <run-id> (claim <token>).`, with a random token of the attempt. The worker posts it, reads the issue back and goes on only when its own mark is the first one: among the marks that follow the last other comment, a mark wins unless a winning mark came less than ten minutes before it, and the worker goes on only when its own mark wins. Only then does it assign the issue and move it to `statuses.claimed`. A mark from an earlier attempt that a release or a handback comment followed does not count, and a mark that lost never counts, so a mark left by a worker that died holds the issue for ten minutes at most. The worker that loses says `skipped, claimed by someone else` and leaves the issue alone: no transition, no unassign, no `blockedLabel`. Its mark stays on the issue as a record of the attempt. `claim` from a session marks the same way and fails with `<KEY> is claimed by someone else` when it loses.
 
 Two workers that poll the same issue in the same minute therefore run it once. What is left to them is the branch: a push that Git rejects because the run's branch already has commits from another run (`fetch first` or `non-fast-forward`) does not release the issue as a failure of the run. The run ends `released` with the reason `another run delivered to the branch <branch>`, the issue gets a comment saying so, and its status, assignee and labels stay as the other run left them. Splitting a queue between machines is still done with `worker.filter`, not with the mark.
 
