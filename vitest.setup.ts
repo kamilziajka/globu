@@ -28,6 +28,7 @@ beforeEach(() => {
   process.env.CLAUDE_CONFIG_DIR = path.join(sandbox, "claude");
   process.env.GLOBU_LOCK_DIR = path.join(sandbox, "locks");
   delete process.env.GLOBU_CONTEXT;
+  delete process.env.GLOBU_WORKER_RUN;
   delete process.env.GLOBU_GIT_TOKEN;
   delete process.env.GLOBU_GIT_USER;
   delete process.env.GLOBU_LOCK_PIDS;

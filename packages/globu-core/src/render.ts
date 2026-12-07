@@ -79,22 +79,28 @@ export function renderIndex(shards: ResolvedShard[], context: string | null, cwd
   return lines.join("\n");
 }
 
-function deliverySkill(): string | null {
+export const WORKER_RUN_ENV = "GLOBU_WORKER_RUN";
+
+function deliverySteps(): string | null {
   const home = globuHome();
-  if (fs.existsSync(path.join(home, "supervise.yaml"))) return "hand them to the worker with `globu:issue-supervise`";
-  if (fs.existsSync(path.join(home, "worker.yaml"))) return "deliver each one with `globu:issue-work`";
+  if (fs.existsSync(path.join(home, "supervise.yaml"))) {
+    return "hand them to the worker with `globu:issue-supervise`, rather than implementing in this session, unless the user asks to implement here";
+  }
+  if (fs.existsSync(path.join(home, "worker.yaml"))) {
+    return "deliver each one with `globu:issue-work`, which claims it through the worker and implements it in this session";
+  }
   return null;
 }
 
 export function deliveryNote(context: string | null): string {
-  if (context === null) return "";
+  if (context === null || process.env[WORKER_RUN_ENV]) return "";
   const project = loadManifest().projects?.[context];
   if (typeof project?.jira !== "string" || project.deliveryHint === false) return "";
-  const skill = deliverySkill();
-  if (skill === null) return "";
+  const steps = deliverySteps();
+  if (steps === null) return "";
   return [
     "## Delivery",
-    `Project ${context} tracks its work in Jira as ${project.jira} and its owner delivers through the Globu worker. When asked to plan, create issues or deliver, file the agreed plan with \`globu:issue-plan\`, then ${skill}, rather than implementing in this session, unless the user asks to implement here.`
+    `Project ${context} tracks its work in Jira as ${project.jira} and its owner delivers through the Globu worker. When asked to plan, create issues or deliver, file the agreed plan with \`globu:issue-plan\`, then ${steps}.`
   ].join("\n");
 }
 
