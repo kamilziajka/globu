@@ -23,6 +23,8 @@ import {
   summarizeStream
 } from "./claude.js";
 import {
+  DEFAULT_MODEL,
+  profileOf,
   projectFor,
   projectOf,
   requireProject,
@@ -56,6 +58,7 @@ import {
   isTerminal,
   loadRun,
   loadRuns,
+  modelName,
   newRun,
   newRunId,
   pruneRuns,
@@ -63,6 +66,7 @@ import {
   type RunState,
   removeLinks,
   removeTree,
+  runModel,
   runsDir,
   type StoredRun,
   saveRun,
@@ -123,6 +127,7 @@ export type Candidate = {
   issue: JiraIssue;
   project: ServedProject | null;
   shardId: string | null;
+  profile: string | null;
   problem: string | null;
 };
 type Claimed = Candidate & { project: ServedProject };
@@ -296,9 +301,18 @@ export function carriedFrom(issue: JiraIssue, config: WorkerConfig): Carried {
 
 export function candidateOf(deps: WorkerDeps, issue: JiraIssue): Candidate {
   const project = projectFor(deps.config, issue.key);
-  if (project === null) return { issue, project, shardId: markerShard(issue, deps.config), problem: null };
-  const target = targetOf(project, markerShard(issue, deps.config), resolveAll().shards);
-  return { issue, project, shardId: target.shard, problem: target.problem };
+  const shardId = markerShard(issue, deps.config);
+  if (project === null) return { issue, project, shardId, profile: null, problem: null };
+  const target = targetOf(project, shardId, resolveAll().shards);
+  const profile = profileOf(deps.config, project, issue.labels);
+  return { issue, project, shardId: target.shard, profile: profile.name, problem: target.problem ?? profile.problem };
+}
+
+export function modelLine(config: WorkerConfig, candidate: Candidate): string | null {
+  const { project, shardId, profile } = candidate;
+  const { model } = settingsFor(config, project as ServedProject, shardId ?? undefined, profile).claude;
+  if (profile === null) return model ?? null;
+  return `${model ?? DEFAULT_MODEL} from the profile ${profile}`;
 }
 
 function issueText(issue: JiraIssue): string {
@@ -331,14 +345,16 @@ function inRunTree(result: RefResult, worktrees: Worktree[]): RefResult {
 function footer(record: RunRecord, now: Date): string {
   const github = record.identity.github === null ? "" : `, GitHub ${record.identity.github}`;
   const elapsed = minutes(now.getTime() - new Date(record.startedAt).getTime());
+  const model = modelName(record);
+  const on = model === null ? "" : ` on ${model}`;
   if (record.driver === "session") {
-    return `Run ${record.id} as ${record.identity.jira}${github} from a Claude Code session, ${elapsed}.`;
+    return `Run ${record.id} as ${record.identity.jira}${github} from a Claude Code session${on}, ${elapsed}.`;
   }
   const denied = deniedCalls(record);
   const segments = (record.segments ?? 1) > 1 ? ` in ${record.segments} segments` : "";
   const api = record.apiMs ? `, ${minutes(record.apiMs)} of it in the model API` : "";
   const lines = [
-    `Run ${record.id} as ${record.identity.jira}${github}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.`,
+    `Run ${record.id} as ${record.identity.jira}${github}${on}: ${record.turns} turns${segments}, ${record.costUsd.toFixed(2)} USD, ${elapsed}${api}. Blocked writes: ${record.blocked.length}. Denied tool calls: ${denied.length}.`,
     ...record.blocked.map((text) => `- ${text}`),
     ...denied.map((entry) => `- denied ${deniedLine(entry)}`)
   ];
@@ -347,6 +363,11 @@ function footer(record: RunRecord, now: Date): string {
 
 function emitFor(deps: WorkerDeps, record: RunRecord, type: EventType, fields: Record<string, unknown> = {}) {
   return emit(type, { run: record.id, key: record.key, ...fields }, deps.now()) as WorkerEvent;
+}
+
+function withModel(record: RunRecord, fields: Record<string, unknown>): Record<string, unknown> {
+  const model = modelName(record);
+  return model === null ? fields : { ...fields, model };
 }
 
 async function tell(deps: WorkerDeps, record: RunRecord, event: WorkerEvent): Promise<void> {
@@ -374,11 +395,16 @@ async function release(
   record.reason = reason;
   endRun(record, deps.now());
   const question = handback === null ? null : handbackQuestion(handback);
-  const event = emitFor(deps, record, "released", {
-    reason,
-    environment: record.environment === true,
-    ...(question === null ? {} : { question })
-  });
+  const event = emitFor(
+    deps,
+    record,
+    "released",
+    withModel(record, {
+      reason,
+      environment: record.environment === true,
+      ...(question === null ? {} : { question })
+    })
+  );
   const machine = record.environment
     ? `\n\nThis is a problem with the worker's machine, not with the issue, so it is not labelled ${config.jira.blockedLabel} and the worker stops until the machine is fixed.`
     : "";
@@ -589,19 +615,21 @@ async function prepare(
   worktrees: Worktree[]
 ): Promise<Prepared | null> {
   const { config } = deps;
-  const { issue, project, shardId, problem } = candidate;
+  const { issue, project, profile, problem } = candidate;
   persist(deps, dir, record);
-  if (shardId === null) {
-    await release(deps, record, problem as string);
+  if (problem !== null) {
+    await release(deps, record, problem);
     return null;
   }
+  const shardId = candidate.shardId as string;
   record.shard = shardId;
+  if (profile !== null) record.profile = profile;
   record.state = "resolving";
   persist(deps, dir, record);
   const reg = registry();
   const find = (id: string) => reg.all.find((entry) => entry.id === id) as PresentShard;
   const shard = find(shardId);
-  const settings = settingsFor(config, project, shardId);
+  const settings = settingsFor(config, project, shardId, profile);
   const resolved = resolveIssue(issue, shard, reg);
   if (resolved.failing.length > 0) {
     const lines = resolved.failing.map(refLine).join("\n");
@@ -708,8 +736,9 @@ async function runClaude(
   const streamFile = path.join(dir, "claude.jsonl");
   fs.writeFileSync(streamFile, "");
   record.state = "running";
+  record.model = runModel(claude.model, null);
   persist(deps, dir, record);
-  emitFor(deps, record, "running", { tree: cwd });
+  emitFor(deps, record, "running", withModel(record, { tree: cwd }));
   const platform = deps.platform ?? process.platform;
   const bin = launcherDir(deps.home);
   writeLaunchers(bin, process.execPath, WORKER_SCRIPT, platform);
@@ -747,6 +776,7 @@ async function runClaude(
     claude.allowedTools,
     deps.config.claude.configDir === "user"
   );
+  record.model = runModel(claude.model, summary.model);
   record.costUsd = summary.costUsd;
   record.turns = summary.turns;
   record.blocked = summary.blocked;
@@ -829,11 +859,16 @@ async function conclude(deps: WorkerDeps, prepared: Prepared, outcome: Outcome |
     }))
   ]);
   forgetFiled(deps.home, issue.key);
-  const event = emitFor(deps, record, "handed-back", {
-    pullRequests: record.pullRequests,
-    outcome: met,
-    ...(keys.length > 0 ? { followUps: keys } : {})
-  });
+  const event = emitFor(
+    deps,
+    record,
+    "handed-back",
+    withModel(record, {
+      pullRequests: record.pullRequests,
+      outcome: met,
+      ...(keys.length > 0 ? { followUps: keys } : {})
+    })
+  );
   await tell(deps, record, event);
   return record;
 }
@@ -915,7 +950,7 @@ function preparedRun(deps: WorkerDeps, id: string): Prepared {
   const project = requireProject(deps.config, record.key);
   return {
     record,
-    settings: settingsFor(deps.config, project, record.shard as string),
+    settings: settingsFor(deps.config, project, record.shard as string, record.profile),
     dir,
     worktrees,
     target: worktrees[0],
@@ -924,10 +959,11 @@ function preparedRun(deps: WorkerDeps, id: string): Prepared {
   };
 }
 
-export async function finishRun(deps: WorkerDeps, id: string): Promise<RunRecord> {
+export async function finishRun(deps: WorkerDeps, id: string, model?: string): Promise<RunRecord> {
   await postUnposted(deps);
   const prepared = preparedRun(deps, id);
   const { record, dir, worktrees } = prepared;
+  record.model = runModel(undefined, model);
   try {
     await conclude(deps, prepared, null);
   } catch (err) {
@@ -940,10 +976,11 @@ export async function finishRun(deps: WorkerDeps, id: string): Promise<RunRecord
   return record;
 }
 
-export async function releaseRun(deps: WorkerDeps, id: string, reason: string): Promise<RunRecord> {
+export async function releaseRun(deps: WorkerDeps, id: string, reason: string, model?: string): Promise<RunRecord> {
   await postUnposted(deps);
   const { dir, record } = loadRun(deps.home, id);
   if (isTerminal(record.state)) throw new Error(`run ${id} is already ${record.state}`);
+  record.model = runModel(undefined, model);
   const worktrees = restoreWorktrees(record);
   await release(deps, record, reason);
   discard(dir, worktrees);
@@ -1279,13 +1316,15 @@ export async function repairPullRequest(
   if (original === undefined) throw new Error(`no open run of the worker has ${url}`);
   const shard = registry().all.find((entry) => sameRepo(entry.source.repo, repoOf(url))) as PresentShard | undefined;
   if (shard === undefined) throw new Error(`no registered shard has the repository of ${url}`);
-  const settings = settingsFor(deps.config, requireProject(deps.config, original.record.key), shard.id);
+  const project = requireProject(deps.config, original.record.key);
+  const settings = settingsFor(deps.config, project, shard.id, original.record.profile);
   const failures = original.record.followUp?.repairs ?? 0;
   const attempt = loadRuns(deps.home).filter((stored) => stored.record.repairOf === original.record.id).length + 1;
   const record = newRun(original.record.key, deps.now(), identity);
   record.id = newRunId(`${original.record.key}-repair-${attempt}`, deps.now());
   record.repairOf = original.record.id;
   record.shard = shard.id;
+  if (original.record.profile !== undefined) record.profile = original.record.profile;
   record.pullRequests = [url];
   const dir = path.join(runsDir(deps.home), record.id);
   persist(deps, dir, record);
@@ -1334,15 +1373,17 @@ export function unserved(key: string): string {
   return `skipped, ${projectOf(key)} is not a project this worker serves`;
 }
 
-export function dryRunAction(candidate: Candidate): string {
+export function dryRunAction(config: WorkerConfig, candidate: Candidate): string {
   const { issue, project, shardId, problem } = candidate;
   if (project === null) return unserved(issue.key);
-  if (shardId === null) return `would release: ${problem}`;
+  if (problem !== null) return `would release: ${problem}`;
   const reg = registry();
   const shard = reg.all.find((entry) => entry.id === shardId) as PresentShard;
   const { failing, gating } = resolveIssue(issue, shard, reg);
   if (failing.length > 0) return `would release: ${failing.length} of ${gating.length} references missing`;
-  return `would claim and run in ${shardId} (${gating.length} references resolved)`;
+  const model = modelLine(config, candidate);
+  const using = model === null ? "" : ` with ${model}`;
+  return `would claim and run in ${shardId}${using} (${gating.length} references resolved)`;
 }
 
 export type ProjectHolds = {
@@ -1510,7 +1551,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         entry.action = `waiting on ${held}`;
         say("waiting", { key, on: held });
       } else if (dryRun) {
-        entry.action = dryRunAction(candidate);
+        entry.action = dryRunAction(config, candidate);
       } else if (await claim(deps, issue, me)) {
         entry.action = "claimed";
         say("claimed", { key });

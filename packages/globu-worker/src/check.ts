@@ -5,8 +5,10 @@ import { gitAuthArgs, resolveAll } from "../../globu-core/src/index.js";
 import { VERSION } from "../../knowledge-base/src/index.js";
 import { LONGEST_TIMEOUT_MS } from "./claude.js";
 import {
+  DEFAULT_MODEL,
   defaultClaude,
   type FollowUpSettings,
+  profilesFor,
   projectOf,
   scrubbedEnv,
   settingsFor,
@@ -143,6 +145,24 @@ function longTimeouts(config: WorkerConfig): string[] {
   const note = `the timeout of ${where} is above the ${LONGEST_TIMEOUT_MS} ms, about 596 hours, that Claude Code allows a background command, so a run there has to split work that takes longer`;
   log().warn("timeout above the background limit", { where });
   return [note];
+}
+
+function profilesProbe(config: WorkerConfig): Found {
+  const { labelPrefix } = config.jira.profile;
+  const lines = config.projects.map((project) => {
+    const profiles = Object.entries(profilesFor(config, project));
+    const empty = profiles.filter(([, profile]) => Object.keys(profile).length === 0).map(([name]) => name);
+    if (empty.length > 0) {
+      throw new Error(`project ${project.name}: the profile ${empty.join(" and ")} sets nothing, give it a model`);
+    }
+    const models = profiles.map(([name]) => {
+      const { model } = settingsFor(config, project, undefined, name).claude;
+      return `${labelPrefix}${name} ${model ?? DEFAULT_MODEL}`;
+    });
+    return `project ${project.name}: ${models.join(", ")}`;
+  });
+  const names = new Set(config.projects.flatMap((project) => Object.keys(profilesFor(config, project))));
+  return { detail: lines.join("; "), short: `${names.size} profiles` };
 }
 
 async function claudeProbe(deps: WorkerDeps): Promise<Found> {
@@ -360,7 +380,7 @@ async function followUpsProbe(deps: WorkerDeps): Promise<Found> {
   };
 }
 
-export const CHECK_NAMES = ["shards", "setup", "git", "jira", "follow-ups", "github", "claude"];
+export const CHECK_NAMES = ["shards", "setup", "git", "jira", "follow-ups", "github", "profiles", "claude"];
 
 export function checkNames(config: WorkerConfig): string[] {
   return followUpSettings(config).length === 0 ? CHECK_NAMES.filter((name) => name !== "follow-ups") : CHECK_NAMES;
@@ -374,6 +394,7 @@ export async function checkAccess(deps: WorkerDeps, onCheck: (check: Check) => v
     jira: () => jiraProbe(deps),
     "follow-ups": () => followUpsProbe(deps),
     github: () => githubProbe(deps),
+    profiles: () => profilesProbe(deps.config),
     claude: () => claudeProbe(deps)
   };
   return await Promise.all(

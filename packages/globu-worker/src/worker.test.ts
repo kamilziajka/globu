@@ -11,7 +11,7 @@ import { MachineProblem, type Runner } from "./exec.js";
 import { filedFor } from "./filed.js";
 import type { JiraClient, JiraIssue, NewIssue } from "./jira.js";
 import { type Logger, setLogger, silentLogger } from "./logger.js";
-import { loadRuns, newRun, type RunRecord, runsDir, saveRun } from "./runs.js";
+import { loadRun, loadRuns, newRun, type RunRecord, runsDir, saveRun } from "./runs.js";
 import { setupShell } from "./shell.js";
 import { loadSubscription, recordUsage } from "./subscription.js";
 import {
@@ -953,6 +953,46 @@ describe("once", () => {
     );
   });
 
+  it("names the model the run was started with and the one the stream reported", async () => {
+    const world = setup();
+    world.config.defaults.claude = { ...world.config.defaults.claude, model: "opus" };
+    const init = JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5" });
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
+    const { jira, calls, record } = await runWith(world, [issue("MR-7")], {
+      commit: true,
+      handback: true,
+      stream: `${init}\n${RESULT}`
+    });
+    leave();
+    expect(calls.claude[0].args).toContain("opus");
+    expect(record?.model).toEqual({ requested: "opus", reported: "claude-opus-5-5" });
+    const stored = loadRun(world.home, (record as RunRecord).id).record;
+    expect(stored.model).toEqual({ requested: "opus", reported: "claude-opus-5-5" });
+    expect(jira.comments["MR-7"][0]).toContain("GitHub octocat on opus (claude-opus-5-5): 9 turns");
+    const body = fs.readFileSync(path.join(runsDir(world.home), stored.id, "pull-request-backend.md"), "utf8");
+    expect(body).toContain("on opus (claude-opus-5-5): 9 turns");
+    expect(seen.find((event) => event.type === "running")).toMatchObject({ model: "opus" });
+    expect(seen.find((event) => event.type === "handed-back")).toMatchObject({ model: "opus (claude-opus-5-5)" });
+  });
+
+  it("names the model the stream reported when none is set and leaves it out when neither is known", async () => {
+    const world = setup();
+    const init = JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-5-5" });
+    const seen: WorkerEvent[] = [];
+    const leave = subscribe((event) => seen.push(event));
+    const reported = await runWith(world, [issue("MR-7")], { stream: `${init}\n${RESULT}` });
+    leave();
+    expect(reported.record?.model).toEqual({ reported: "claude-sonnet-5-5" });
+    expect(reported.jira.comments["MR-7"][0]).toContain("GitHub octocat on claude-sonnet-5-5: 9 turns");
+    expect(seen.find((event) => event.type === "running")).not.toHaveProperty("model");
+    expect(seen.find((event) => event.type === "released")).toMatchObject({ model: "claude-sonnet-5-5" });
+
+    const unknown = await runWith(world, [issue("MR-8")], {});
+    expect(loadRun(world.home, (unknown.record as RunRecord).id).record).not.toHaveProperty("model");
+    expect(unknown.jira.comments["MR-8"][0]).toContain("GitHub octocat: 9 turns");
+  });
+
   it("opens a plain pull request without labels or a commit author and notes a run without a last message", async () => {
     const world = setup();
     world.config.defaults.git = { branchPrefix: "agent/" };
@@ -1121,6 +1161,94 @@ describe("once", () => {
       '- product/docs/012-pricing.md: not on origin/main of shard "product" (perhaps product/docs/decisions/012-pricing.md)'
     );
     expect(broken.io.stdout).toContain("MR-8\treleased: references that are not on the default branch:");
+  });
+
+  it("runs a labelled issue with its profile's model and an unlabelled one with the default", async () => {
+    const world = setup();
+    world.config.defaults.claude = { model: "claude-opus-5-5" };
+    const labelled = await runWith(
+      world,
+      [issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:fable"] })],
+      { commit: true, handback: true },
+      { issue: "MR-1" }
+    );
+    expect(labelled.record).toMatchObject({ state: "handed-back", profile: "fable" });
+    const args = labelled.calls.claude[0].args.join(" ");
+    expect(args).toContain("--model claude-fable-5-1");
+    expect(args).toContain("--max-budget-usd 5");
+
+    const plain = await runWith(world, [issue("MR-2")], { commit: true, handback: true }, { issue: "MR-2" });
+    expect(plain.record?.profile).toBeUndefined();
+    expect(plain.calls.claude[0].args.join(" ")).toContain("--model claude-opus-5-5");
+  });
+
+  it("gives a run the model and the budget of a configured profile", async () => {
+    const world = setup();
+    world.config.defaults.profiles = { foobar: { model: "claude-foobar", maxBudgetUsd: 12 } };
+    const labels = ["agent-eligible", "repo:backend", "model:foobar"];
+    const { record, calls } = await runWith(
+      world,
+      [issue("MR-1", { labels })],
+      { commit: true, handback: true },
+      { issue: "MR-1" }
+    );
+    expect(record?.profile).toBe("foobar");
+    const args = calls.claude[0].args.join(" ");
+    expect(args).toContain("--model claude-foobar");
+    expect(args).toContain("--max-budget-usd 12");
+  });
+
+  it("names the profile and the model in a dry run", async () => {
+    const world = setup();
+    world.config.defaults.profiles = { capped: { maxBudgetUsd: 2 } };
+    const issues = [
+      issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:sonnet"] }),
+      issue("MR-2", { labels: ["agent-eligible", "repo:backend", "model:capped"] }),
+      issue("MR-3", { labels: ["agent-eligible", "repo:backend", "model:huge"] })
+    ];
+    world.config.limits.concurrent = 3;
+    world.config.limits.perShard = 3;
+    const jira = fakeJira(issues);
+    const { plan } = await once(deps(world, jira, fakeRunner({}, { gh: [], claude: [] })).worker, { dryRun: true });
+    expect(plan.map((entry) => entry.action)).toEqual([
+      "would claim and run in backend with claude-sonnet-5-5 from the profile sonnet (1 references resolved)",
+      "would claim and run in backend with Claude Code's default model from the profile capped (1 references resolved)",
+      "would release: the label model:huge names no profile: the profiles are fable, opus, sonnet, haiku, capped"
+    ]);
+    world.config.defaults.claude = { model: "claude-base" };
+    const based = await once(deps(world, fakeJira([issue("MR-4")]), fakeRunner({}, { gh: [], claude: [] })).worker, {
+      dryRun: true
+    });
+    expect(based.plan[0].action).toBe("would claim and run in backend with claude-base (1 references resolved)");
+  });
+
+  it("releases an issue whose profile label is unknown or given twice, and runs nothing", async () => {
+    const world = setup();
+    const unknown = await runWith(
+      world,
+      [issue("MR-1", { labels: ["agent-eligible", "repo:backend", "model:huge"] })],
+      { commit: true },
+      { issue: "MR-1" }
+    );
+    expectReleased(
+      unknown.jira,
+      unknown.record as RunRecord,
+      "the label model:huge names no profile: the profiles are fable, opus, sonnet, haiku"
+    );
+    expect(unknown.calls.claude).toEqual([]);
+
+    const twice = await runWith(
+      world,
+      [issue("MR-2", { labels: ["agent-eligible", "repo:backend", "model:fable", "model:haiku"] })],
+      { commit: true },
+      { issue: "MR-2" }
+    );
+    expectReleased(
+      twice.jira,
+      twice.record as RunRecord,
+      "the issue has 2 profile labels, model:fable and model:haiku: the profiles are fable, opus, sonnet, haiku"
+    );
+    expect(twice.calls.claude).toEqual([]);
   });
 
   it("holds the exclusive resources for the whole run and waits while another process has one", async () => {
@@ -1915,13 +2043,15 @@ describe("session commands", () => {
     expect(fs.existsSync(path.join(failed.dir, "tree"))).toBe(false);
   });
 
-  it("names the model the run's settings resolve to, the shard's over the project's", async () => {
+  it("names the model the run's settings resolve to, the profile's over the shard's over the project's", async () => {
     const world = setup();
     world.config.defaults.claude = { model: "claude-haiku-5-5" };
-    const { worker } = session(world, [issue("MR-7"), issue("MR-8")]);
+    const profiled = issue("MR-9", { labels: ["agent-eligible", "repo:backend", "model:fable"] });
+    const { worker } = session(world, [issue("MR-7"), issue("MR-8"), profiled]);
     expect((await claimIssue(worker, "MR-7")).model).toBe("claude-haiku-5-5");
     world.config.projects[0].worker.shards = { backend: { claude: { model: "claude-sonnet-5-5" } } };
     expect((await claimIssue(worker, "MR-8")).model).toBe("claude-sonnet-5-5");
+    expect((await claimIssue(worker, "MR-9")).model).toBe("claude-fable-5-1");
   });
 
   it("releases a prepared run that made no commits, failed to push or was given back", async () => {
@@ -1942,14 +2072,17 @@ describe("session commands", () => {
     const noHandback = session(world, [issue("MR-6")]);
     const third = await claimIssue(noHandback.worker, "MR-6");
     commitIn(third.tree as string, "src/new.ts");
-    const handed = await finishRun(noHandback.worker, third.record.id);
+    const handed = await finishRun(noHandback.worker, third.record.id, "claude-opus-5-5");
     expect(handed.state).toBe("handed-back");
+    expect(handed.model).toEqual({ reported: "claude-opus-5-5" });
     expect(noHandback.jira.comments["MR-6"][0]).toContain("The run wrote no handback. Its last message:\n\n(none)");
+    expect(noHandback.jira.comments["MR-6"][0]).toContain("from a Claude Code session on claude-opus-5-5, 0.0 min.");
 
     const givenBack = session(world, [issue("MR-8")]);
     const fourth = await claimIssue(givenBack.worker, "MR-8");
-    const released = await releaseRun(givenBack.worker, fourth.record.id, "the person moved on");
+    const released = await releaseRun(givenBack.worker, fourth.record.id, "the person moved on", "claude-haiku-5-5");
     expectReleased(givenBack.jira, released, "the person moved on");
+    expect(released.model).toEqual({ reported: "claude-haiku-5-5" });
     expect(fs.existsSync(path.join(fourth.dir, "tree"))).toBe(false);
     expect(git(world.clones.backend, "worktree", "list").split("\n")).toHaveLength(1);
     expect(givenBack.io.stdout).toContain("MR-8\treleased: the person moved on");

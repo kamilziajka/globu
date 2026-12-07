@@ -10,6 +10,7 @@ export type UnpostedComment =
   | { on: "link"; target: string; url: string; title: string };
 export type DeniedCall = { call: string; reason?: string; note?: string };
 export type FollowUp = { state: "open" | "merged" | "closed" | "needs-human"; repairs: number };
+export type RunModel = { requested?: string; reported?: string };
 export type RunRecord = {
   id: string;
   key: string;
@@ -26,7 +27,9 @@ export type RunRecord = {
   blocked: string[];
   reason: string | null;
   identity: { jira: string; github: string | null };
+  model?: RunModel;
   repairOf?: string;
+  profile?: string;
   followUp?: FollowUp;
   followUpIssues?: string[];
   environment?: boolean;
@@ -123,6 +126,20 @@ export function spentOn(runs: StoredRun[], day: Date): number {
 
 export function deniedCalls(record: RunRecord): DeniedCall[] {
   return (record.denied ?? []).map((entry) => (typeof entry === "string" ? { call: entry } : entry));
+}
+
+export function runModel(requested: string | undefined, reported: string | null | undefined): RunModel | undefined {
+  const model: RunModel = {
+    ...(requested === undefined ? {} : { requested }),
+    ...(reported === undefined || reported === null ? {} : { reported })
+  };
+  return Object.keys(model).length === 0 ? undefined : model;
+}
+
+export function modelName(record: RunRecord): string | null {
+  const { requested, reported } = record.model ?? {};
+  if (requested !== undefined && reported !== undefined && requested !== reported) return `${requested} (${reported})`;
+  return requested ?? reported ?? null;
 }
 
 export function followingUp(record: RunRecord): boolean {
