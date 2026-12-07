@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { RefResult } from "../../globu-core/src/index.js";
-import { renderBrief } from "./brief.js";
+import { bashRules, renderBrief } from "./brief.js";
+import { DEFAULT_ALLOWED_TOOLS } from "./config.js";
+
+describe("bashRules", () => {
+  it("points a run at globu base log only when the tool list allows it", () => {
+    const sentence = "`globu base log <docsDir> <date> <entries...>` adds entries to a base's `log.md`";
+    expect(bashRules(DEFAULT_ALLOWED_TOOLS)).toContain(sentence);
+    expect(bashRules(["Bash(globu base stamp *)"])).not.toContain(sentence);
+  });
+});
 
 const ok: RefResult = {
   ref: "product/docs/api.md",
