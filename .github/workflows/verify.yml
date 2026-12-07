@@ -48,6 +48,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Conflict markers
+        run: npm run conflicts
+
       - name: Lint
         run: npm run lint
 
