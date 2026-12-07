@@ -6,6 +6,7 @@ import { appendLog, generatedActor, stampDocs, stampTime } from "../../knowledge
 
 export const LAUNCHER_COMMAND = "globu";
 export const WORKER_SCRIPT = fileURLToPath(import.meta.url);
+export const COMPANIONS_ENV = "GLOBU_RUN_COMPANIONS";
 
 const STAMP_USAGE = "usage: globu base stamp <files...>";
 const LOG_USAGE = "usage: globu base log <docsDir> <date> <entries...> [--title <text>]";
@@ -79,7 +80,14 @@ function stamp(rest: string[], io: Io): number {
   );
 }
 
-function log(rest: string[], io: Io): number {
+function companionRoots(env: NodeJS.ProcessEnv): string[] {
+  return (env[COMPANIONS_ENV] ?? "")
+    .split(path.delimiter)
+    .filter((tree) => path.isAbsolute(tree) && fs.existsSync(tree))
+    .map((tree) => fs.realpathSync(tree));
+}
+
+function log(rest: string[], io: Io, env: NodeJS.ProcessEnv): number {
   const at = rest.indexOf("--title");
   const title = at === -1 ? undefined : rest[at + 1];
   const args = at === -1 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)];
@@ -92,14 +100,13 @@ function log(rest: string[], io: Io): number {
   const real = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
   const held = fs.statSync(real, { throwIfNoEntry: false })?.isDirectory() === true;
   const linked = held && fs.lstatSync(path.join(real, "log.md"), { throwIfNoEntry: false })?.isSymbolicLink() === true;
-  if (linked || (real !== root && !real.startsWith(`${root}${path.sep}`))) {
-    return refused(io, `${docsDir} is outside the run's worktree`);
-  }
+  const inside = [root, ...companionRoots(env)].some((tree) => real === tree || real.startsWith(`${tree}${path.sep}`));
+  if (linked || !inside) return refused(io, `${docsDir} is outside the run's worktree and its companion worktrees`);
   return attempt(io, () => `updated ${path.relative(root, appendLog(real, date, entries, title))}`);
 }
 
-export function launcherMain(args: string[], io: Io): number {
+export function launcherMain(args: string[], io: Io, env: NodeJS.ProcessEnv = {}): number {
   if (args[0] === "base" && args[1] === "stamp") return stamp(args.slice(2), io);
-  if (args[0] === "base" && args[1] === "log") return log(args.slice(2), io);
+  if (args[0] === "base" && args[1] === "log") return log(args.slice(2), io, env);
   return refused(io, ONLY);
 }
