@@ -21,7 +21,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm run test:coverage",
+    "conflicts": "node scripts/conflict-markers.ts",
+    "verify": "npm run conflicts && npm run lint && npm run typecheck && npm run build && npm run test:coverage",
     "prepare": "husky",
     "verify:mod": "claude plugin validate mods/globu-status && claude plugin test mods/globu-status"
   },

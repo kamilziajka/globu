@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { conflictMarkerLines } from "./conflicts.js";
 import { INDEX_FILENAME, RESERVED_FILENAMES } from "./constants.js";
 import { fieldWarnings } from "./fields.js";
 import { type Frontmatter, parseFrontmatter } from "./frontmatter.js";
@@ -49,6 +50,17 @@ export function checkFile(filePath: string): FileCheck {
   }
 }
 
+function conflictErrors(docsDir: string): ValidationError[] {
+  return listMarkdown(docsDir)
+    .sort()
+    .flatMap((file) =>
+      conflictMarkerLines(fs.readFileSync(file, "utf8"), true).map((line) => ({
+        file,
+        message: `git conflict marker at line ${line}`
+      }))
+    );
+}
+
 export function validateBase(docsDir: string): BaseValidation {
   const indexPath = path.join(docsDir, INDEX_FILENAME);
   if (!fs.existsSync(indexPath)) {
@@ -57,7 +69,10 @@ export function validateBase(docsDir: string): BaseValidation {
   const checks = [indexPath, ...listConcepts(docsDir)].map((file) => ({ file, ...checkFile(file) }));
   return {
     docsDir,
-    errors: checks.flatMap(({ file, errors }) => errors.map((message) => ({ file, message }))),
+    errors: [
+      ...checks.flatMap(({ file, errors }) => errors.map((message) => ({ file, message }))),
+      ...conflictErrors(docsDir)
+    ],
     warnings: checks.flatMap(({ file, warnings }) => warnings.map((message) => ({ file, message })))
   };
 }

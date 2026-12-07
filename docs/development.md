@@ -2,6 +2,7 @@
 type: "Guide"
 title: "Development"
 description: "Tooling, quality gates and conventions for working on this repo: Node version, TypeScript, Biome, tests, coverage, comment policy, landing a change through a pull request, CI and releasing."
+generated: { by: "globu/1.4.0", at: 2026-12-07T21:42:16Z }
 ---
 
 # Development
@@ -32,7 +33,8 @@ A change is one branch and one pull request. Commit on the branch, push it and o
 
 | Command | What it does |
 |---|---|
-| `npm run verify` | lint, typecheck, build, tests with coverage |
+| `npm run verify` | conflict markers, lint, typecheck, build, tests with coverage |
+| `npm run conflicts` | fail on a git conflict marker in a tracked text file outside `node_modules` and `dist`, naming the file and line |
 | `npm run lint` | Biome check |
 | `npm run lint:fix` | Biome with fixes applied |
 | `npm run typecheck` | `tsc --noEmit` |
@@ -47,6 +49,7 @@ A change is one branch and one pull request. Commit on the branch, push it and o
 
 All of these run in `npm run verify`, in the pre-commit hook and in CI.
 
+- **No git conflict markers.** `npm run conflicts` reads every tracked text file outside `node_modules` and `dist` and fails on a line that starts with `<<<<<<< ` or `>>>>>>> `, or a line that is exactly `=======` between the two, printing each as `<file>:<line>`. In Markdown it skips fenced code blocks. A test that needs a marker builds it at run time, as in `"<".repeat(7)`, so the check never trips on its own fixtures.
 - **Biome** for formatting and lint, with the recommended rule set. Formatting is 2 spaces, double quotes, semicolons, no trailing commas and a 120 column line.
 - **TypeScript in strict mode**, with unused locals and parameters as errors. Code is ESM and imports carry explicit `.js` extensions.
 - **100% coverage** of statements, branches, functions and lines over `packages`, excluding tests, the test helpers, the thin entry file in `packages/globu-cli/src/bin` and the process-bound `Io` in `packages/globu-cli/src/cli/process-io.ts`.

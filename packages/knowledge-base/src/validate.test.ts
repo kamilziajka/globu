@@ -49,6 +49,29 @@ describe("validateBase", () => {
     expect(validateRepo(root).warnings).toHaveLength(3);
   });
 
+  it("reports git conflict markers in any Markdown file of the base, outside fenced code", () => {
+    const open = `${"<".repeat(7)} HEAD`;
+    const close = `${">".repeat(7)} origin/main`;
+    const separator = "=".repeat(7);
+    const root = tempDir();
+    write(root, "docs/index.md", baseIndex("demo"));
+    write(root, "docs/log.md", `# log\n\n- 2026-12-07: entry\n${close}\n`);
+    write(
+      root,
+      "docs/merged.md",
+      `---\ntype: "Note"\n${open}\nstatus: draft\n${separator}\nstatus: stable\n${close}\n---\n`
+    );
+    write(root, "docs/shown.md", `---\ntype: "Note"\n---\n\n\`\`\`text\n${open}\n${separator}\n${close}\n\`\`\`\n`);
+    const errors = basenames(validateBase(path.join(root, "docs")).errors);
+    expect(errors[0]).toMatch(/^merged.md: unparseable YAML frontmatter: /);
+    expect(errors.slice(1)).toEqual([
+      "log.md: git conflict marker at line 4",
+      "merged.md: git conflict marker at line 3",
+      "merged.md: git conflict marker at line 5",
+      "merged.md: git conflict marker at line 7"
+    ]);
+  });
+
   it("reports a missing index", () => {
     const docsDir = path.join(tempDir(), "docs");
     expect(basenames(validateBase(docsDir).errors)).toEqual(["index.md: missing required index.md"]);
