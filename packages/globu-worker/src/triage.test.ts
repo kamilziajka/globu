@@ -101,7 +101,9 @@ function fakeJira(issues: JiraIssue[]): FakeJira {
     transitionTo: async (key, status) => {
       get(key).status = status;
     },
-    comment: async () => {},
+    comment: async (key, body) => {
+      get(key).comments.push({ author: "Bot", created: "", body });
+    },
     addLabel: async (key, label) => {
       edits.push(`${key} +${label}`);
       get(key).labels.push(label);

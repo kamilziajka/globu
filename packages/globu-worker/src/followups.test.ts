@@ -105,7 +105,7 @@ function jira(): FakeJira {
       status: "Delivery",
       statusId: "2",
       assignee: "bot",
-      comments: [],
+      comments: comments.map((body) => ({ author: "Bot", created: "", body })),
       fields: {}
     }),
     assign: async () => {},
