@@ -14,6 +14,7 @@ const ERASE_LINE = "\u001b[2K";
 
 export const green = (text: string) => styleText("green", text);
 export const red = (text: string) => styleText("red", text);
+export const yellow = (text: string) => styleText("yellow", text);
 export const gray = (text: string) => styleText("gray", text);
 
 export function branch(last: boolean): string {
@@ -35,18 +36,20 @@ export function clip(text: string, width: number): string {
 export function checkLine(name: string, check: Check | undefined, frame: number, width: number): string {
   if (check === undefined) return `${SPINNER[frame % SPINNER.length]} ${clip(`${name}: checking`, width - 2)}`;
   const text = clip(`${name}: ${check.detail}`, width - 2);
-  return check.ok ? `${green("✔")} ${text}` : `${red("✖")} ${red(text)}`;
+  if (!check.ok) return `${red("✖")} ${red(text)}`;
+  return check.warn ? `${yellow("!")} ${yellow(text)}` : `${green("✔")} ${text}`;
 }
 
 export function checkProgress(screen: Screen, names: string[], every: Every): CheckProgress {
   const results = new Map<string, Check>();
+  const shown = [...names];
   const width = widthOf(screen);
   let frame = 0;
-  let drawn = false;
+  let drawn = 0;
   const draw = () => {
-    const back = drawn ? `\u001b[${names.length}A` : "";
-    drawn = true;
-    const lines = names.map((name) => `${ERASE_LINE}${checkLine(name, results.get(name), frame, width)}\n`);
+    const back = drawn > 0 ? `\u001b[${drawn}A` : "";
+    drawn = shown.length;
+    const lines = shown.map((name) => `${ERASE_LINE}${checkLine(name, results.get(name), frame, width)}\n`);
     screen.write(`${back}${lines.join("")}`);
   };
   draw();
@@ -57,6 +60,7 @@ export function checkProgress(screen: Screen, names: string[], every: Every): Ch
   return {
     update(check) {
       results.set(check.name, check);
+      if (!shown.includes(check.name)) shown.push(check.name);
       draw();
     },
     done() {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { loadManifest, register, saveManifest } from "../../globu-core/src/index.js";
 import { VERSION } from "../../knowledge-base/src/index.js";
 import { captureIo, initRepo, tempDir, write } from "../../testing/index.js";
-import { checkAccess, checkNames, checksLine, formatCheck } from "./check.js";
+import { type Check, checkAccess, checkNames, checksLine, formatCheck } from "./check.js";
 import { loadWorkerConfig, type WorkerConfig } from "./config.js";
 import { type Runner, type RunResult, spawnRunner } from "./exec.js";
 import type { JiraClient } from "./jira.js";
@@ -182,6 +182,57 @@ describe("checkAccess", () => {
       "✔ shards backend   ✔ setup none   ✔ git Agent   ✔ jira Bot   ✔ github octocat   ✔ profiles 4 profiles   ✔ claude claude-test"
     );
     expect(checksLine([{ name: "configuration", ok: false, detail: "missing" }])).toBe("✖ configuration");
+  });
+
+  it("compares the machine's clock with the Date header of Jira's answer", async () => {
+    const setup = world();
+    const served = new Date("2026-12-07T21:00:00Z");
+    const off = async (seconds: number, date = served.toUTCString()) => {
+      const { worker } = deps(setup, {
+        jira: jira({ myself: async () => ({ accountId: "bot", displayName: "Bot", date }) })
+      });
+      worker.now = () => new Date(served.getTime() + seconds * 1000);
+      const reported: string[] = [];
+      const checks = await checkAccess(worker, (check) => reported.push(check.name));
+      return { checks, reported, clock: checks.find((check) => check.name === "clock") };
+    };
+
+    const close = await off(10);
+    expect(close.reported).toContain("clock");
+    expect(close.checks.map((check) => check.name).slice(3, 5)).toEqual(["jira", "clock"]);
+    expect(close.clock).toEqual({
+      name: "clock",
+      ok: true,
+      detail: "the machine's clock is 10 seconds ahead of Jira's",
+      short: "in sync"
+    });
+    expect(formatCheck(close.clock as Check)).toBe("ok    clock: the machine's clock is 10 seconds ahead of Jira's");
+
+    const drifting = (await off(-300)).clock as Check;
+    expect(drifting.ok).toBe(true);
+    expect(formatCheck(drifting)).toBe(
+      "warn  clock: the machine's clock is 5 minutes behind Jira's, which shifts the reset time of the subscription limit and the age of a branch against the run's start"
+    );
+    expect(checksLine([drifting])).toBe("! clock 5 minutes behind");
+
+    const hour = await off(-3600);
+    expect(hour.clock?.ok).toBe(false);
+    expect(formatCheck(hour.clock as Check)).toBe(
+      "FAIL  clock: the machine's clock is 60 minutes behind Jira's, which shifts the reset time of the subscription limit and the age of a branch against the run's start, set the clock or its time source"
+    );
+
+    expect((await off(90)).clock?.detail).toContain("90 seconds ahead of Jira's");
+    expect((await off(0, "not a date")).clock).toBeUndefined();
+  });
+
+  it("gives no clock line when Jira's answer has no Date header", async () => {
+    const { worker } = deps(world());
+    worker.now = () => new Date(0);
+    const reported: string[] = [];
+    const checks = await checkAccess(worker, (check) => reported.push(check.name));
+    expect(reported).not.toContain("clock");
+    expect(checks.map((check) => check.name)).not.toContain("clock");
+    expect(checks.every((check) => check.ok)).toBe(true);
   });
 
   it("runs the generated search of a version 2 file", async () => {

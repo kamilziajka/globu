@@ -26,7 +26,7 @@ export type NewIssue = {
 };
 export type JiraIssueType = { id: string; name: string };
 export type JiraClient = {
-  myself(): Promise<JiraUser>;
+  myself(): Promise<JiraUser & { date?: string }>;
   search(jql: string, max: number): Promise<JiraHit[]>;
   issue(key: string): Promise<JiraIssue>;
   assign(key: string, accountId: string | null): Promise<void>;
@@ -138,7 +138,7 @@ export function jiraClient(site: string, email: string, token: string, fetchFn: 
   const base = site.replace(/\/+$/, "");
   const authorization = `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
 
-  async function request<T>(method: string, route: string, body?: unknown, version = 2): Promise<T> {
+  async function send<T>(method: string, route: string, body?: unknown, version = 2) {
     const response = await fetchFn(`${base}/rest/api/${version}${route}`, {
       method,
       headers: { Authorization: authorization, Accept: "application/json", "Content-Type": "application/json" },
@@ -146,7 +146,11 @@ export function jiraClient(site: string, email: string, token: string, fetchFn: 
     });
     const text = await response.text();
     if (!response.ok) throw new Error(`Jira ${method} ${route} failed: ${response.status} ${text.trim()}`);
-    return (text === "" ? undefined : JSON.parse(text)) as T;
+    return { data: (text === "" ? undefined : JSON.parse(text)) as T, date: response.headers.get("date") };
+  }
+
+  async function request<T>(method: string, route: string, body?: unknown, version = 2): Promise<T> {
+    return (await send<T>(method, route, body, version)).data;
   }
 
   const issuePath = (key: string) => `/issue/${encodeURIComponent(key)}`;
@@ -157,7 +161,10 @@ export function jiraClient(site: string, email: string, token: string, fetchFn: 
     );
 
   return {
-    myself: () => request<JiraUser>("GET", "/myself"),
+    async myself() {
+      const { data, date } = await send<JiraUser>("GET", "/myself");
+      return date === null ? data : { ...data, date };
+    },
     async search(jql, max) {
       const result = await request<{ issues: { key: string; fields: { labels: string[] } }[] }>("POST", "/search/jql", {
         jql,
