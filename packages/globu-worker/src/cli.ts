@@ -28,6 +28,7 @@ import { fileLogger, log, loggedFetch, loggedRunner, parseLevel, setLogger } fro
 import { fileIssues } from "./plan.js";
 import { smokeNames, smokeTest } from "./smoke.js";
 import { narrating, parseMode, type ReadKey, start } from "./start.js";
+import { HOME_LOCK, statusExit, statusLines, workerStatus } from "./status.js";
 import { delegate, retry, why } from "./triage.js";
 import { checkLine, checkProgress, type Every, type Screen, widthOf } from "./tui.js";
 import {
@@ -65,6 +66,8 @@ The log is written to <GLOBU_HOME>/logs at the level of --log-level or GLOBU_LOG
 events prints what the worker reported, read from the log in GLOBU_HOME: it needs no secrets and no worker.yaml, so
 it runs over SSH from another machine. With --until it exits 0 on a hand back, 10 on a release, 11 on a pull request
 that needs a person and 69 when the worker stopped.
+status reads the same home with no secrets: it exits 0 while a worker cycles and claims, 75 while one cycles but a
+limit holds it and 69 when none runs.
 hold needs no home or worker.yaml: it takes the lock files in GLOBU_LOCK_DIR, ~/.globu/locks by default.`;
 
 type Global = { logLevel?: string };
@@ -145,7 +148,6 @@ const passed = (checks: Check[]) => checks.every((check) => check.ok);
 
 /** The exit code of run and start --mode auto after they stopped for a problem of the machine (EX_UNAVAILABLE). */
 export const MACHINE_EXIT = 69;
-const HOME_LOCK = "worker";
 
 /** Takes <home>/worker.lock for a command that cycles, so two processes never cycle on one home. */
 function ownHome(deps: WorkerDeps, command: string): Hold {
@@ -456,6 +458,21 @@ export async function workerMain(
           json: options.json === true
         }
       );
+    });
+
+  program
+    .command("status")
+    .description("say whether a worker cycles on this home and what holds it from claiming, touching nothing")
+    .option("--json", "print machine-readable JSON")
+    .action((options: { json?: boolean }) => {
+      const status = workerStatus({
+        home: ownHomes(env).home,
+        env,
+        now: overrides.now ?? (() => new Date())
+      });
+      if (options.json) io.out(JSON.stringify(status, null, 2));
+      else for (const line of statusLines(status)) io.out(line);
+      exitCode = statusExit(status);
     });
 
   program
