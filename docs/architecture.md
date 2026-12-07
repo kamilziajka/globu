@@ -2,7 +2,7 @@
 type: "Architecture"
 title: "Globu architecture"
 description: "The plugin and CLI in this repo, their two halves and how Globu's registry, probe, drivers and Claude Code integration fit together."
-generated: { by: "globu/1.4.0", at: 2026-12-07T20:47:59Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T22:58:49Z }
 ---
 
 # Globu architecture

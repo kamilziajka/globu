@@ -145,6 +145,9 @@ describe("globu in a worker run", () => {
 
   it("reports a log date that is not YYYY-MM-DD", () => {
     const root = base();
+    const file = captureIo(root);
+    expect(launcherMain(["base", "log", "wiki/a.md", "2026-01-01", "x"], file)).toBe(1);
+    expect(file.stderr).toContain("globu: ");
     const io = captureIo(root);
     expect(launcherMain(["base", "log", "wiki", "07-12-2026", "x"], io)).toBe(1);
     expect(io.stderr).toContain('globu: date must be YYYY-MM-DD, got "07-12-2026"');
