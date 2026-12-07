@@ -3,7 +3,7 @@ import type { PullRequest } from "./pulls.js";
 import type { WorkerDeps } from "./worker.js";
 
 export type InlineComment = { path: string; line: number | null; body: string };
-export type Review = { inline: InlineComment[]; summary: string | null };
+export type Review = { inline: InlineComment[]; summary: string | null; readTo: string };
 export type RawInline = {
   id: number;
   inReplyTo: number | null;
@@ -14,7 +14,7 @@ export type RawInline = {
 };
 export type RawComment = { body: string; created: string };
 
-export const REVIEWED = "Reviewed by the Globu worker.";
+const READ_TO = /^Reviewed by the Globu worker\. It read the comments up to (\S+)\./;
 const WORKER_COMMENTS = /^(Reviewed by the Globu worker|Repaired by the Globu worker|The Globu worker)/;
 const INLINE =
   ".[] | {id, inReplyTo: .in_reply_to_id, path, line: (.line // .original_line), body, created: .created_at} | @json";
@@ -26,10 +26,16 @@ export function commentsPath(url: string, kind: "pulls" | "issues"): string {
   return `repos/${match[1]}/${match[2]}/${kind}/${match[3]}/comments`;
 }
 
+export function reviewedMark(readTo: string): string {
+  return `Reviewed by the Globu worker. It read the comments up to ${readTo}.`;
+}
+
+function latest(times: string[]): string {
+  return times.reduce((last, time) => (time > last ? time : last), "");
+}
+
 export function unanswered(inline: RawInline[], comments: RawComment[]): Review {
-  const answered = comments
-    .filter((comment) => comment.body.startsWith(REVIEWED))
-    .reduce((last, comment) => (comment.created > last ? comment.created : last), "");
+  const answered = latest(comments.map((comment) => READ_TO.exec(comment.body)?.[1] ?? ""));
   const replied = new Set(inline.map((comment) => comment.inReplyTo));
   const open = inline.filter(
     (comment) => comment.inReplyTo === null && !replied.has(comment.id) && comment.created > answered
@@ -39,7 +45,8 @@ export function unanswered(inline: RawInline[], comments: RawComment[]): Review 
     .at(-1);
   return {
     inline: open.map(({ path, line, body }) => ({ path, line, body })),
-    summary: summary?.body ?? null
+    summary: summary?.body ?? null,
+    readTo: latest([...inline, ...comments].map((comment) => comment.created))
   };
 }
 

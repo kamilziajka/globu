@@ -980,7 +980,9 @@ describe("acting on the review of a pull request", () => {
     expect(git(setup.remote, "show", `${BRANCH}:src/fix.ts`)).toBe("export {};");
     const comment = calls.gh.find((args) => args[1] === "comment") as string[];
     expect(comment[2]).toBe(setup.url);
-    expect(comment[4]).toMatch(/^Reviewed by the Globu worker\.\n\n## Fixed\n\n- the null check/);
+    expect(comment[4]).toMatch(
+      /^Reviewed by the Globu worker\. It read the comments up to 2026-11-13T11:30:00Z\.\n\n## Fixed\n\n- the null check/
+    );
     expect(comment[4]).toContain("- the rename, out of scope");
     expect(fake.comments[0]).toContain(`Acted on the review of ${setup.url}.\n\n## Fixed`);
     expect(io.stdout).toContain(`MR-7\treviewed ${setup.url}`);
@@ -1007,7 +1009,10 @@ describe("acting on the review of a pull request", () => {
     const setup = world();
     const answered = [
       { body: "## Review\n\nOne finding.", created: "2026-11-13T11:00:00Z" },
-      { body: "Reviewed by the Globu worker.\n\n## Fixed", created: "2026-11-13T11:30:00Z" },
+      {
+        body: "Reviewed by the Globu worker. It read the comments up to 2026-11-13T11:00:00Z.\n\n## Fixed",
+        created: "2026-11-13T11:30:00Z"
+      },
       { body: "The Globu worker could not act on the review", created: "2026-11-13T11:40:00Z" }
     ];
     for (const script of [{}, { inline: [FINDING], issueComments: answered }]) {

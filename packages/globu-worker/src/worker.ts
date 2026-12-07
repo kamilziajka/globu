@@ -47,7 +47,7 @@ import { AWAY_MS, GAP_MESSAGE } from "./gaps.js";
 import { type Carried, fileFollowUps, followUpSection, handbackQuestion, parseOutcome, unmet } from "./handback.js";
 import { GLOBAL_IDENTITY, gitIdentity } from "./identity.js";
 import { blockersOf, type JiraClient, type JiraHit, type JiraIssue, type JiraUser, matchesStatus } from "./jira.js";
-import { launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
+import { COMPANIONS_ENV, launcherDir, WORKER_SCRIPT, withDirOnPath, writeLaunchers } from "./launcher.js";
 import { exclusiveHold, type Hold, lockDir } from "./lock.js";
 import { log, scrub, tail } from "./logger.js";
 import { mergedIssues, recordMerged } from "./merged.js";
@@ -65,7 +65,7 @@ import {
 import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } from "./projects.js";
 import { type FollowUpState, followUpState, type PullRequest, readPullRequest, repoOf } from "./pulls.js";
 import { extractRefs } from "./refs.js";
-import { REVIEWED, type Review, readReview, reviewBrief } from "./reviews.js";
+import { type Review, readReview, reviewBrief, reviewedMark } from "./reviews.js";
 import {
   type DeniedCall,
   deniedCalls,
@@ -789,9 +789,9 @@ async function prepare(
 }
 
 async function execute(deps: WorkerDeps, prepared: Prepared): Promise<Outcome> {
-  const { record, settings, dir, target, briefFile, handbackFile } = prepared;
+  const { record, settings, dir, worktrees, target, briefFile, handbackFile } = prepared;
   const prompt = implementPrompt(settings.claude.skill, briefFile, handbackFile);
-  return await runClaude(deps, record, dir, target.tree, prompt, settings);
+  return await runClaude(deps, record, dir, target.tree, prompt, settings, worktrees.slice(1));
 }
 
 export const PROGRESS_MS = 30_000;
@@ -821,7 +821,8 @@ async function runClaude(
   dir: string,
   cwd: string,
   prompt: string,
-  settings: Settings
+  settings: Settings,
+  companions: Worktree[]
 ): Promise<Outcome> {
   const { claude } = settings;
   const streamFile = path.join(dir, "claude.jsonl");
@@ -839,7 +840,8 @@ async function runClaude(
     ...backgroundEnv(settings.timeout),
     GLOBU_HOME: deps.home,
     CLAUDE_CONFIG_DIR: deps.claudeConfigDir,
-    [WORKER_RUN_ENV]: "1"
+    [WORKER_RUN_ENV]: "1",
+    [COMPANIONS_ENV]: companions.map((worktree) => worktree.tree).join(path.delimiter)
   };
   const result = await meanwhile(
     PROGRESS_MS,
@@ -1463,7 +1465,7 @@ async function attemptRepair(
     const briefFile = path.join(dir, "brief.md");
     const handbackFile = path.join(dir, "handback.md");
     fs.writeFileSync(briefFile, repairBrief(pull, original, conflicted, handbackFile, settings));
-    const outcome = await runClaude(deps, record, dir, tree, repairPrompt(briefFile, handbackFile), settings);
+    const outcome = await runClaude(deps, record, dir, tree, repairPrompt(briefFile, handbackFile), settings, []);
     const problem = unfinished(record, tree, outcome, settings);
     if (problem !== null) return problem;
   }
@@ -1497,7 +1499,7 @@ async function attemptReview(
   ];
   const conflicted = settleStampConflicts(tree, settings);
   fs.writeFileSync(briefFile, reviewBrief({ pull, review, conflicted, original, handbackFile, rules }));
-  const outcome = await runClaude(deps, record, dir, tree, reviewPrompt(briefFile, handbackFile), settings);
+  const outcome = await runClaude(deps, record, dir, tree, reviewPrompt(briefFile, handbackFile), settings, []);
   const handback = readHandback(handbackFile);
   const problem = unfinished(record, tree, outcome, settings);
   if (problem !== null) return { problem, handback };
@@ -1633,7 +1635,7 @@ export async function reviewPullRequest(
     record.state = "handed-back";
     emitFor(deps, record, "reviewed", { pullRequest: url });
     await deliver(deps, dir, record, [
-      { on: "pull", target: url, body: `${REVIEWED}\n\n${reviewComment(handback, run)}` },
+      { on: "pull", target: url, body: `${reviewedMark(review.readTo)}\n\n${reviewComment(handback, run)}` },
       { on: "issue", target: record.key, body: `Acted on the review of ${url}.\n\n${reviewComment(handback, run)}` }
     ]);
   } else {
