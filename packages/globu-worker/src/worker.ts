@@ -11,7 +11,8 @@ import {
   resolveActive,
   resolveAll,
   resolveRefs,
-  sameRepo
+  sameRepo,
+  WORKER_RUN_ENV
 } from "../../globu-core/src/index.js";
 import { type Blocker, backgroundRules, bashRules, renderBrief } from "./brief.js";
 import { claimMark, firstClaim, RELEASED } from "./claim.js";
@@ -848,7 +849,8 @@ async function runClaude(
     ...authorEnv(settings.git),
     ...backgroundEnv(settings.timeout),
     GLOBU_HOME: deps.home,
-    CLAUDE_CONFIG_DIR: deps.claudeConfigDir
+    CLAUDE_CONFIG_DIR: deps.claudeConfigDir,
+    [WORKER_RUN_ENV]: "1"
   };
   const result = await meanwhile(
     PROGRESS_MS,
@@ -927,7 +929,12 @@ async function askCheck(
     }),
     {
       cwd: dir,
-      env: { ...scrubbedEnv(deps.env), GLOBU_HOME: deps.home, CLAUDE_CONFIG_DIR: deps.claudeConfigDir },
+      env: {
+        ...scrubbedEnv(deps.env),
+        GLOBU_HOME: deps.home,
+        CLAUDE_CONFIG_DIR: deps.claudeConfigDir,
+        [WORKER_RUN_ENV]: "1"
+      },
       timeoutMs: check.timeout,
       stdoutFile: streamFile
     }

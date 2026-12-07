@@ -44,7 +44,8 @@ export const DEFAULT_ALLOWED_TOOLS = [
   "Bash(head *)",
   "Bash(tail *)",
   "Bash(wc *)",
-  "Bash(globu base stamp *)"
+  "Bash(globu base stamp *)",
+  "Bash(globu base log *)"
 ];
 
 export const DENIED_TOOLS = [
