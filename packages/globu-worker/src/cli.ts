@@ -78,7 +78,7 @@ that needs a person and 69 when the worker stopped. --follow with several --issu
 prints a line per issue at the end: it exits 0 when all are merged or closed, 12 when only merges hold the set and 10, 11 or 69
 as above.
 status reads the same home with no secrets: it exits 0 while a worker cycles and claims, 75 while one cycles but a
-limit holds it and 69 when none runs.
+limit holds it, 1 while one cycles but worker.yaml or the limits cannot be read and 69 when none runs.
 hold needs no home or worker.yaml: it takes the lock files in GLOBU_LOCK_DIR, ~/.globu/locks by default.`;
 
 type Global = { logLevel?: string };

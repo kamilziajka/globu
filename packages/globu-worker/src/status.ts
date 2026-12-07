@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadWorkerConfig, withSecretsFile, workerConfigPath } from "./config.js";
+import { readManifestFile } from "../../globu-core/src/index.js";
+import { loadWorkerConfig, type WorkerConfig, withSecretsFile, workerConfigPath } from "./config.js";
 import { readEvents, STOPPED_EXIT, type WorkerEvent } from "./events.js";
 import { isStale, type Lock, lockFile, readLock } from "./lock.js";
 import { resetTime } from "./subscription.js";
@@ -9,8 +10,9 @@ import { limitHold } from "./worker.js";
 export const HOME_LOCK = "worker";
 export const HELD_EXIT = 75;
 export const NOT_RUNNING_EXIT = STOPPED_EXIT;
+export const UNKNOWN_EXIT = 1;
 
-export type State = "claiming" | "held" | "not running";
+export type State = "claiming" | "held" | "unknown" | "not running";
 export type StatusHold = { kind: string; reason: string; until: string | null; since?: string };
 export type WorkerStatus = {
   home: string;
@@ -20,6 +22,7 @@ export type WorkerStatus = {
   staleLock: Lock | null;
   projects: string[] | null;
   configError?: string;
+  limitError?: string;
   lastCycle: string | null;
   holds: StatusHold[];
   stop: { time: string; reason: string; machine: boolean; key?: string } | null;
@@ -37,6 +40,10 @@ function openPullRequestHold(last: WorkerEvent | undefined, lock: Lock | null): 
   if (lock?.since !== undefined && last.time < lock.since) return null;
   const reason = `${last.open} pull requests open, the cap is ${last.cap}`;
   return { kind: OPEN_PULL_REQUESTS, reason, until: null, since: last.time };
+}
+
+function firstLine(err: unknown): string {
+  return (err as Error).message.split("\n")[0];
 }
 
 function lastStop(events: WorkerEvent[]): WorkerStatus["stop"] {
@@ -57,29 +64,36 @@ export function workerStatus(deps: StatusDeps): WorkerStatus {
   const events = readEvents(path.join(home, "logs"), { from: null });
   const cycles = events.filter(cycled);
   const holds: StatusHold[] = [];
-  let projects: string[] | null = null;
+  let config: WorkerConfig | null = null;
   let configError: string | undefined;
+  let limitError: string | undefined;
   try {
-    process.env.GLOBU_HOME = home;
-    const config = loadWorkerConfig(workerConfigPath(home));
-    projects = config.projects.map((project) => project.name);
-    const env = withSecretsFile(deps.env, home).env;
-    const limit = limitHold({ config, home, env, now: deps.now });
-    if (limit !== null) holds.push({ kind: limit.kind, reason: limit.reason, until: limit.until });
+    config = loadWorkerConfig(workerConfigPath(home), () => readManifestFile(path.join(home, "manifest.yaml")));
   } catch (err) {
-    configError = (err as Error).message.split("\n")[0];
+    configError = firstLine(err);
+  }
+  if (config !== null) {
+    try {
+      const env = withSecretsFile(deps.env, home).env;
+      const limit = limitHold({ config, home, env, now: deps.now });
+      if (limit !== null) holds.push({ kind: limit.kind, reason: limit.reason, until: limit.until });
+    } catch (err) {
+      limitError = firstLine(err);
+    }
   }
   const open = running ? openPullRequestHold(cycles.at(-1), lock) : null;
   if (open !== null) holds.push(open);
-  const state: State = !running ? "not running" : holds.length > 0 ? "held" : "claiming";
+  const unknown = configError !== undefined || limitError !== undefined;
+  const state: State = !running ? "not running" : holds.length > 0 ? "held" : unknown ? "unknown" : "claiming";
   return {
     home,
     state,
     running,
     lock,
     staleLock: stale ? found : null,
-    projects,
+    projects: config === null ? null : config.projects.map((project) => project.name),
     ...(configError === undefined ? {} : { configError }),
+    ...(limitError === undefined ? {} : { limitError }),
     lastCycle: cycles.at(-1)?.time ?? null,
     holds,
     stop: running ? null : lastStop(events)
@@ -88,6 +102,7 @@ export function workerStatus(deps: StatusDeps): WorkerStatus {
 
 export function statusExit(status: WorkerStatus): number {
   if (status.state === "not running") return NOT_RUNNING_EXIT;
+  if (status.state === "unknown") return UNKNOWN_EXIT;
   return status.state === "held" ? HELD_EXIT : 0;
 }
 
@@ -114,6 +129,7 @@ function workerLine(status: WorkerStatus): string {
 function verdict(status: WorkerStatus): string {
   if (status.state === "not running") return "not running";
   if (status.state === "claiming") return "cycling and claiming";
+  if (status.state === "unknown") return "cycling, whether a limit holds it is unknown";
   const [first] = status.holds;
   return first.until === null
     ? `cycling, held by the ${first.kind}`
@@ -128,6 +144,7 @@ export function statusLines(status: WorkerStatus): string[] {
     `projects\t${projects}`,
     `last cycle\t${status.lastCycle ?? "none in the logs"}`
   ];
+  if (status.limitError !== undefined) lines.push(`limits\tunknown, ${status.limitError}`);
   for (const hold of status.holds) lines.push(`hold\t${holdText(hold)}`);
   if (status.stop !== null) {
     const why = status.stop.machine ? "for a machine problem" : "on a signal";

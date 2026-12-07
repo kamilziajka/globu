@@ -2,7 +2,7 @@
 type: "Reference"
 title: "globu-worker"
 description: "The worker that claims agent-eligible Jira issues and runs Claude Code in the right shard: projects, worker.yaml, profiles, its commands, limits, locks, follow-ups, filing a plan and a run"
-generated: { by: "globu/1.4.0", at: 2026-12-07T16:16:36Z }
+generated: { by: "globu/1.4.0", at: 2026-12-07T17:19:04Z }
 ---
 
 # globu-worker
@@ -328,7 +328,7 @@ The variables: `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira, `GH_TOKEN` (or `GITHU
 | `finish <run-id> [--model <id>] [--json]` | Steps 10 and 11 for a prepared run: push the worktrees that have commits, open the pull requests, comment on the issue and remove the worktrees. A run without commits is released with that reason. `--model` records the [model](#the-model) the session ran on |
 | `release <run-id> --reason <text> [--model <id>] [--json]` | Give a prepared run's issue back with that reason and remove its worktrees. `--model` as for `finish` |
 | `events [--since <seq>] [--issue <keys>] [--follow] [--until <types>] [--json]` | Prints the [events](#events) the worker stored in its log, the day's by default, and with `--follow` the new ones as they are written. With several keys and `--follow` it follows them as [one set](#following-a-set-of-issues). Reads only the worker's home and needs no `worker.yaml` or secrets |
-| `status [--json]` | Says whether a command that cycles holds `worker.lock` in the home, which one with its pid, host and start time, and what holds it from claiming: the day cap or the subscription limit with when it ends, or the open pull request cap of its last cycle. Also the projects the home serves, the time of the last cycle and, when no worker runs, the last stop of the loop with its reason. Exits 0 while a worker cycles and claims, 75 while one cycles but is held and 69 when none runs. Reads only the worker's home and needs no secrets, see [status](#status) |
+| `status [--json]` | Says whether a command that cycles holds `worker.lock` in the home, which one with its pid, host and start time, and what holds it from claiming: the day cap or the subscription limit with when it ends, or the open pull request cap of its last cycle. Also the projects the home serves, the time of the last cycle and, when no worker runs, the last stop of the loop with its reason. Exits 0 while a worker cycles and claims, 75 while one cycles but is held, 1 while one cycles but its `worker.yaml` or its limits cannot be read and 69 when none runs. Reads only the worker's home and needs no secrets, see [status](#status) |
 | `hold <resource>[,<resource>] [--wait <duration>] -- <command> [args]` | Takes the lock files of those [exclusive resources](#exclusive-resources), runs the command and deletes them when it ends, passing its exit code through. Needs no `worker.yaml` or secrets. See [hold](#hold) |
 
 Every command takes `--log-level` before its name, as in `globu-worker --log-level debug start`.
@@ -815,12 +815,15 @@ cycling, held by the subscription limit until 2026-12-07 18:00 UTC
 | Line | Where it comes from |
 |---|---|
 | `worker` | `worker.lock`, see [one process per home](#one-process-per-home): the command that holds it, its pid, host and start time. A lock whose pid is gone on this host is stale and reads `not running, worker.lock of ... is stale`. A lock file that cannot be read counts as held, as it does for the worker |
-| `projects` | The projects `worker.yaml` serves. When it cannot be read the line says why, and the day cap and the subscription limit are left out |
-| `last cycle` | The time of the last `cycle` event, or of the last `waiting` event without a key, which a held cycle writes |
+| `projects` | The projects `worker.yaml` serves, read with the `manifest.yaml` of the same home. When it cannot be read the line says why, and the day cap and the subscription limit are left out |
+| `last cycle` | The time of the last `cycle` event, or of the last `waiting` event without a key. A cycle held by the open pull request cap writes that event every time. One held by the day cap or the subscription limit writes it only when the hold starts or changes, so while such a hold lasts the line gives the time it started, not that of the latest cycle |
+| `limits` | Only when the day cap or the subscription limit could not be read, for example from a corrupt `subscription.json` or `run.json`: why |
 | `hold` | One line per hold. The day cap from the cost of today's runs against `limits.dayUsd`, which resets at midnight UTC. The subscription limit from `subscription.json` against `limits.subscription`, with the window's reset time; while `ANTHROPIC_API_KEY` is set, in the environment or in `secrets.env`, the runs bill the API and the figures are ignored, as the worker does. The open pull request cap when the last cycle of the running worker held on it, with the time of that cycle |
 | `stopped` | When no worker runs: the last `stopped` event, unless a cycle came after it, with its reason and whether it was a machine problem or a signal |
 
-The last line is the verdict, and the exit code names it: 0 `cycling and claiming`, 75 `cycling, held by ...` and 69 `not running`. A pick mode session holds the lock too, so it reads as cycling even though it claims only on Enter. `--json` prints one object with the same facts: `state` (`claiming`, `held` or `not running`), `running`, `lock`, `staleLock`, `projects`, `configError` when `worker.yaml` could not be read, `lastCycle`, `holds` with `kind`, `reason`, `until` and, for the open pull request cap, `since`, and `stop`.
+The last line is the verdict, and the exit code names it: 0 `cycling and claiming`, 75 `cycling, held by ...` and 69 `not running`. When a worker runs but its `worker.yaml` or its limits could not be read and no other hold is known, the verdict is `cycling, whether a limit holds it is unknown` with exit code 1. A pick mode session holds the lock too, so it reads as cycling even though it claims only on Enter. `--json` prints one object with the same facts: `state` (`claiming`, `held`, `unknown` or `not running`), `running`, `lock`, `staleLock`, `projects`, `configError` when `worker.yaml` could not be read, `limitError` when the limits could not be read, `lastCycle`, `stop` and `holds` with `kind`, `reason`, `until` and, for the open pull request cap, `since`.
+
+`status` names no held [exclusive resource](#exclusive-resources): such a resource holds the issues of one project, not the worker, and the worker takes it only when it claims. `why <key>` names the one that holds an issue.
 
 The command reads `worker.yaml`, `manifest.yaml`, `subscription.json`, `secrets.env` for `ANTHROPIC_API_KEY` only, the run records and the logs. It needs no Jira or GitHub secret and no network.
 
