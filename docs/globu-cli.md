@@ -2,6 +2,7 @@
 type: "Reference"
 title: "globu CLI"
 description: "Command reference for the globu CLI: knowledge bases, registering shards, projects, sync, diagnostics and the hook entry points."
+generated: { by: "globu/1.4.0", at: 2026-12-07T18:19:28Z }
 ---
 
 # globu CLI
@@ -71,7 +72,7 @@ A project groups shards. A session sees the shards of the project its home repo 
 | `use <name>` | Pin a project for every new session, whatever repo it starts in. |
 | `use --all` | Clear the pin, so a session's project comes from its home repo again. |
 
-`context` is an alias of `project`, and a `contexts` map in an older manifest is read as projects. `always` and a project's `jira` and `worker` keys have no command: edit `manifest.yaml`.
+`context` is an alias of `project`, and a `contexts` map in an older manifest is read as projects. `always` and a project's `jira`, `worker` and `deliveryHint` keys have no command: edit `manifest.yaml`.
 
 ## Claude Code
 
@@ -80,6 +81,20 @@ A project groups shards. A session sees the shards of the project its home repo 
 | `index` | Print the text the session hook injects, for the directory it is run in. |
 | `claude sync [--remove]` | Add the active shards' paths to `permissions.additionalDirectories`, or remove the ones Globu added. Entries Globu did not add are never touched. The register skill offers to run it after registering. |
 | `hook session-start` | SessionStart entry point. Prints the index, or nothing. |
+
+### The delivery note
+
+`index` and `hook session-start` end the index with a `Delivery` section of two lines when the session's project has a `jira` key in `manifest.yaml` and the session's Globu home, `~/.globu` unless `GLOBU_HOME` is set, holds a `supervise.yaml` or is a worker home with a `worker.yaml`. It names the project's Jira key and tells Claude that work to plan, file and deliver goes through `issue-plan` and then `issue-supervise`, or `issue-work` in a worker home without `supervise.yaml`, rather than being implemented in the session, unless the user asks to implement there. It does not force the path. `resolve` leaves the note out.
+
+To turn it off for a project, set `deliveryHint: false` on the project in `manifest.yaml`:
+
+```yaml
+projects:
+  globu:
+    shards: [globu]
+    jira: GLOBU
+    deliveryHint: false
+```
 | `hook validate-edit` | PostToolUse entry point for `Edit` and `Write`. Validates the base that owns an edited Markdown file and exits 2 with the errors when it fails. Warnings about the edited doc's optional OKF fields go to Claude as `additionalContext` and do not block. |
 | `hook guard` | PreToolUse entry point for `Edit`, `Write`, `NotebookEdit` and `Bash`. Exit code 2 when the target is in a `read` shard. For an `ask` shard changed from a session in another repo it prints a PreToolUse `permissionDecision` of `ask` and exits 0. Targets are matched to shards by git repo, so linked worktrees count wherever they are. For `Bash` it reads `tool_input.command`: certain writes are treated like file edits, possible ones only prompt. See [architecture](./architecture.md) for the rules and their limits. |
 

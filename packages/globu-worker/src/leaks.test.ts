@@ -102,6 +102,7 @@ function recordingJira(): JiraClient & { comments: string[] } {
     },
     comment: async (_key, body) => {
       comments.push(body);
+      stored.comments.push({ author: "Bot", created: new Date().toISOString(), body });
     },
     addLabel: async () => {},
     removeLabel: async () => {},

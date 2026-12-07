@@ -1,6 +1,6 @@
 ---
 name: issue-work
-description: Take one Jira issue in this session with the person watching. Claims it with globu-worker, implements it in the prepared worktree with the issue-deliver skill, shows the handback and hands back through a pull request once the user agrees. Use when the user asks to work on, take, pick up or deliver a Jira issue here, in this session, or hands over an issue key to implement now.
+description: Take one Jira issue in this session with the person watching. Claims it with globu-worker, implements it in the prepared worktree with the issue-deliver skill, shows the handback and hands back through a pull request once the user agrees. Use when the user asks to work on, take, pick up or deliver a Jira issue here, in this session, to deliver the issues issue-plan filed when this Globu home is the worker's own and no supervise.yaml names another, or hands over an issue key to implement now.
 ---
 
 # Work one issue here
