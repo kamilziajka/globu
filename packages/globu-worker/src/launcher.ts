@@ -8,7 +8,7 @@ export const LAUNCHER_COMMAND = "globu";
 export const WORKER_SCRIPT = fileURLToPath(import.meta.url);
 
 const STAMP_USAGE = "usage: globu base stamp <files...>";
-const LOG_USAGE = "usage: globu base log <docsDir> <date> <entries...>";
+const LOG_USAGE = "usage: globu base log <docsDir> <date> <entries...> [--title <text>]";
 const ONLY = `a worker run has only \`globu base stamp <files...>\` and \`globu base log <docsDir> <date> <entries...>\` from Globu`;
 const NO_VERIFIED = "`globu base stamp --verified` is not available in a worker run: a verification needs a person";
 
@@ -80,14 +80,20 @@ function stamp(rest: string[], io: Io): number {
 }
 
 function log(rest: string[], io: Io): number {
-  const option = rest.find((arg) => arg.startsWith("-"));
+  const at = rest.indexOf("--title");
+  const title = at === -1 ? undefined : rest[at + 1];
+  const args = at === -1 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)];
+  const option = args.find((arg) => arg.startsWith("--"));
   if (option !== undefined) return refused(io, `unknown option ${option}, ${LOG_USAGE}`);
-  if (rest.length < 3) return refused(io, LOG_USAGE);
-  const [docsDir, date, ...entries] = rest as [string, string, ...string[]];
-  const dir = path.resolve(io.cwd, docsDir);
-  const inside = path.relative(io.cwd, dir);
-  if (inside.startsWith("..") || path.isAbsolute(inside)) return refused(io, `${docsDir} is outside the run's worktree`);
-  return attempt(io, () => `updated ${path.relative(io.cwd, appendLog(dir, date, entries))}`);
+  if (args.length < 3 || (at !== -1 && title === undefined)) return refused(io, LOG_USAGE);
+  const [docsDir, date, ...entries] = args as [string, string, ...string[]];
+  const root = fs.realpathSync(io.cwd);
+  const dir = path.resolve(root, docsDir);
+  const real = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
+  if (real !== root && !real.startsWith(`${root}${path.sep}`)) {
+    return refused(io, `${docsDir} is outside the run's worktree`);
+  }
+  return attempt(io, () => `updated ${path.relative(root, appendLog(real, date, entries, title))}`);
 }
 
 export function launcherMain(args: string[], io: Io): number {

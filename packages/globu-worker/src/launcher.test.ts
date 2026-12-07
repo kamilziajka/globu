@@ -105,7 +105,8 @@ describe("globu in a worker run", () => {
       [[], only],
       [["base", "stamp", "--json", "wiki/a.md"], "unknown option --json, usage: globu base stamp <files...>"],
       [["base", "stamp"], "usage: globu base stamp <files...>"],
-      [["base", "log", "wiki", "2026-01-01", "x", "--title", "t"], "unknown option --title, usage: globu base log"],
+      [["base", "log", "wiki", "2026-01-01", "x", "--json"], "unknown option --json, usage: globu base log"],
+      [["base", "log", "wiki", "2026-01-01", "x", "--title"], "usage: globu base log <docsDir> <date> <entries...>"],
       [["base", "log", "wiki", "2026-01-01"], "usage: globu base log <docsDir> <date> <entries...>"],
       [["base", "log", "../wiki", "2026-01-01", "x"], "../wiki is outside the run's worktree"],
       [["base", "log", path.resolve(root, "..", "wiki"), "2026-01-01", "x"], "is outside the run's worktree"]
@@ -117,6 +118,21 @@ describe("globu in a worker run", () => {
     }
     expect(read(root, "wiki/a.md")).toBe(DOC);
     expect(fs.existsSync(path.join(root, "wiki", "log.md"))).toBe(false);
+  });
+
+  it("titles a new day, takes an entry that starts with a dash and refuses a link out of the worktree", () => {
+    const root = base();
+    write(root, "wiki/log.md", "# Knowledge base update log\n");
+    const io = captureIo(root);
+    expect(launcherMain(["base", "log", "wiki", "2026-01-02", "- first", "--title", "Launch"], io)).toBe(0);
+    expect(read(root, "wiki/log.md")).toBe("# Knowledge base update log\n\n## 2026-01-02 (Launch)\n* - first\n");
+
+    const outside = base();
+    fs.symlinkSync(path.join(outside, "wiki"), path.join(root, "linked"), "junction");
+    const refusedIo = captureIo(root);
+    expect(launcherMain(["base", "log", "linked", "2026-01-02", "x"], refusedIo)).toBe(2);
+    expect(refusedIo.stderr).toContain("linked is outside the run's worktree");
+    expect(fs.existsSync(path.join(outside, "wiki", "log.md"))).toBe(false);
   });
 
   it("reports a log date that is not YYYY-MM-DD", () => {

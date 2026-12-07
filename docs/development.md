@@ -92,7 +92,7 @@ CI runs the suite on `windows-latest` as well, so the code paths that exist only
 - A test of the worker that scripts the setup shell as `sh` sets `platform: "linux"` in its deps. The Windows lookup has tests of its own with `platform: "win32"`, and one test leaves the platform out, so the host's shell is looked up for real.
 - Pass `"junction"` to `fs.symlinkSync` for a directory link. Elsewhere the type is ignored; on Windows the test then removes a real junction.
 - `.gitattributes` keeps every text file at LF in a checkout, so Biome passes on a Windows machine whose git has `core.autocrlf true`, the Git for Windows default.
-- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s and the hook timeout 60 s instead of 10 s (`vitest.config.ts`). The `afterAll` of `vitest.setup.ts` removes the whole temp tree of a test file, and for `worker.test.ts`, with its many clones and worktrees, that once took longer than 10 s.
+- Windows starts processes several times slower, so the test timeout there is 30 s instead of 5 s and the hook timeout 60 s instead of 10 s (`vitest.config.ts`). The `afterAll` of `vitest.setup.ts` removes the whole temp tree of a test file, and for `worker.test.ts`, with its many clones and worktrees, that is the likely cause of a hook that timed out there once, not reproduced since.
 
 Two tests are skipped on Windows, because what they check does not exist there:
 
