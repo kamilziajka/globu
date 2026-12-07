@@ -90,7 +90,8 @@ function log(rest: string[], io: Io): number {
   const root = fs.realpathSync(io.cwd);
   const dir = path.resolve(root, docsDir);
   const real = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
-  if (real !== root && !real.startsWith(`${root}${path.sep}`)) {
+  const linked = fs.lstatSync(path.join(real, "log.md"), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (linked || (real !== root && !real.startsWith(`${root}${path.sep}`))) {
     return refused(io, `${docsDir} is outside the run's worktree`);
   }
   return attempt(io, () => `updated ${path.relative(root, appendLog(real, date, entries, title))}`);

@@ -133,6 +133,14 @@ describe("globu in a worker run", () => {
     expect(launcherMain(["base", "log", "linked", "2026-01-02", "x"], refusedIo)).toBe(2);
     expect(refusedIo.stderr).toContain("linked is outside the run's worktree");
     expect(fs.existsSync(path.join(outside, "wiki", "log.md"))).toBe(false);
+
+    write(outside, "elsewhere.md", "# Elsewhere\n");
+    fs.rmSync(path.join(root, "wiki", "log.md"));
+    fs.symlinkSync(path.join(outside, "elsewhere.md"), path.join(root, "wiki", "log.md"));
+    const linkedIo = captureIo(root);
+    expect(launcherMain(["base", "log", "wiki", "2026-01-02", "x"], linkedIo)).toBe(2);
+    expect(linkedIo.stderr).toContain("wiki is outside the run's worktree");
+    expect(read(outside, "elsewhere.md")).toBe("# Elsewhere\n");
   });
 
   it("reports a log date that is not YYYY-MM-DD", () => {
