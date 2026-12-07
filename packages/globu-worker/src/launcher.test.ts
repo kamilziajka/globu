@@ -106,7 +106,9 @@ describe("globu in a worker run", () => {
       [["base", "stamp", "--json", "wiki/a.md"], "unknown option --json, usage: globu base stamp <files...>"],
       [["base", "stamp"], "usage: globu base stamp <files...>"],
       [["base", "log", "wiki", "2026-01-01", "x", "--title", "t"], "unknown option --title, usage: globu base log"],
-      [["base", "log", "wiki", "2026-01-01"], "usage: globu base log <docsDir> <date> <entries...>"]
+      [["base", "log", "wiki", "2026-01-01"], "usage: globu base log <docsDir> <date> <entries...>"],
+      [["base", "log", "../wiki", "2026-01-01", "x"], "../wiki is outside the run's worktree"],
+      [["base", "log", path.resolve(root, "..", "wiki"), "2026-01-01", "x"], "is outside the run's worktree"]
     ];
     for (const [args, message] of cases) {
       const io = captureIo(root);

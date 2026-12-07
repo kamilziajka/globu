@@ -84,7 +84,10 @@ function log(rest: string[], io: Io): number {
   if (option !== undefined) return refused(io, `unknown option ${option}, ${LOG_USAGE}`);
   if (rest.length < 3) return refused(io, LOG_USAGE);
   const [docsDir, date, ...entries] = rest as [string, string, ...string[]];
-  return attempt(io, () => `updated ${path.relative(io.cwd, appendLog(path.resolve(io.cwd, docsDir), date, entries))}`);
+  const dir = path.resolve(io.cwd, docsDir);
+  const inside = path.relative(io.cwd, dir);
+  if (inside.startsWith("..") || path.isAbsolute(inside)) return refused(io, `${docsDir} is outside the run's worktree`);
+  return attempt(io, () => `updated ${path.relative(io.cwd, appendLog(dir, date, entries))}`);
 }
 
 export function launcherMain(args: string[], io: Io): number {
