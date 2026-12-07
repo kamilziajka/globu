@@ -1,2 +1,4 @@
 # LF in every checkout, whatever core.autocrlf says, so Biome passes on Windows.
 * text=auto eol=lf
+# Every change adds its entry at the top of the log, so keep both sides instead of conflicting.
+docs/log.md merge=union
