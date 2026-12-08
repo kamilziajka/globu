@@ -1,6 +1,4 @@
 import path from "node:path";
-import { conflictsInRepo } from "../packages/knowledge-base/src/conflicts.ts";
+import { reportConflictsInRepo } from "../packages/knowledge-base/src/conflicts.ts";
 
-const found = conflictsInRepo(path.join(import.meta.dirname, ".."));
-for (const message of found) console.error(message);
-if (found.length > 0) process.exitCode = 1;
+process.exitCode = reportConflictsInRepo(path.join(import.meta.dirname, ".."), console.error);

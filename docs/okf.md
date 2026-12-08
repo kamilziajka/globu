@@ -2,7 +2,7 @@
 type: "Explainer"
 title: "OKF in Globu"
 description: "Which parts of the Open Knowledge Format Globu reads, writes and checks, where it extends the spec and what that means for a base made with other tools."
-generated: { by: "globu/1.4.0", at: 2026-12-07T21:42:16Z }
+generated: { by: "globu/1.4.0", at: 2026-12-08T06:52:58Z }
 ---
 
 # OKF in Globu
@@ -25,7 +25,8 @@ The [Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledg
 - an `index.md` without `okf_version`
 - a concept doc without a frontmatter block, or with a missing or empty `type`
 - frontmatter that does not parse as YAML
-- a git conflict marker in any Markdown file of the base, `index.md` and `log.md` included: a line that starts with `<<<<<<< ` or `>>>>>>> `, or a line that is exactly `=======` between the two. A marker inside a fenced code block is not one.
+- a git conflict marker in any Markdown file of the base, `index.md` and `log.md` included: a line that starts with `<<<<<<< ` or `>>>>>>> `, or a line that is exactly `=======` between the two. Inside a fenced code block only a complete conflict block counts, a `<<<<<<< ` line, a `=======` line and a `>>>>>>> ` line in that order within the same block, so a conflict in a block both sides share is caught and a single marker line shown as an example is not.
+- a Markdown file of the base that cannot be read, such as a `log.md` that is a dangling symlink
 
 And these warnings about the optional families below, which never fail it. Each names the field, such as `verified[1].by`. A doc that uses none of the families gets none.
 
