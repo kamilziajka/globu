@@ -100,6 +100,7 @@ limits:
     run: idle,
     io,
     now: () => NOW,
+    wait: async () => {},
     env: { PATH: process.env.PATH }
   };
   return { worker, io };

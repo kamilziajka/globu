@@ -304,7 +304,7 @@ async function matchesSoon(deps: WorkerDeps, key: string, wait: (ms: number) => 
   }
 }
 
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export type DelegateOptions = { repo?: string; model?: string };
 

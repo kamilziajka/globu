@@ -13,7 +13,14 @@ export type PullRequest = {
   checks: Checks;
   failing: string[];
 };
-export type FollowUpState = "in review" | "conflict" | "checks failing" | "needs human" | "merged" | "closed";
+export type FollowUpState =
+  | "in review"
+  | "conflict"
+  | "checks failing"
+  | "needs human"
+  | "mergeability unknown"
+  | "merged"
+  | "closed";
 
 type RollupEntry = {
   name?: string;
@@ -71,12 +78,24 @@ export async function readPullRequest(deps: WorkerDeps, url: string, token: stri
   return parsePullRequest(JSON.parse(output) as RawPullRequest);
 }
 
+export const UNKNOWN_READS = 4;
+export const UNKNOWN_WAIT_MS = 5_000;
+
+export async function settledPullRequest(deps: WorkerDeps, url: string, token: string): Promise<PullRequest> {
+  for (let read = 1; ; read += 1) {
+    const pull = await readPullRequest(deps, url, token);
+    if (pull.state !== "OPEN" || pull.mergeable !== "UNKNOWN" || read >= UNKNOWN_READS) return pull;
+    await deps.wait(UNKNOWN_WAIT_MS);
+  }
+}
+
 export function followUpState(pull: PullRequest, needsHuman: boolean): FollowUpState {
   if (pull.state === "MERGED") return "merged";
   if (pull.state === "CLOSED") return "closed";
   if (needsHuman) return "needs human";
   if (pull.mergeable === "CONFLICTING") return "conflict";
   if (pull.checks === "failing") return "checks failing";
+  if (pull.mergeable === "UNKNOWN") return "mergeability unknown";
   return "in review";
 }
 

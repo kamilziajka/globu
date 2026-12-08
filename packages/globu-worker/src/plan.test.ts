@@ -100,6 +100,7 @@ function deps(root: string, config: WorkerConfig, jira: JiraClient) {
     run: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
     io,
     now: () => new Date("2026-12-07T09:00:00.000Z"),
+    wait: async () => {},
     env: { PATH: process.env.PATH }
   };
   return { worker, io };
