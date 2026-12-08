@@ -456,6 +456,32 @@ describe("following pull requests", () => {
     expect(loadRuns(setup.home).filter(({ record }) => record.key === "MR-8")).toHaveLength(1);
   });
 
+  it("goes on with the other repairs of a cycle when a pull request cannot be read again", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const other = setup.url.replace("/pull/7", "/pull/6");
+    const first = newRun("MR-6", new Date("2026-11-13T09:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    first.state = "handed-back";
+    first.branch = "agent/MR-6-change-y";
+    first.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", first.id), first);
+    const pulls = {
+      [setup.url]: pull(setup.url),
+      [other]: [pull(other, { number: 6, title: "MR-6: Change y" }), null]
+    };
+    const { worker, calls, rows, io } = deps(setup, { pulls, claude: "resolve" });
+    worker.config.limits.concurrent = 2;
+    const { runs } = await once(worker);
+    expect(rows[0]).toMatchObject([
+      { key: "MR-6", repairable: true },
+      { key: "MR-7", repairable: true }
+    ]);
+    expect(io.stdout).toContain(`MR-6\t${other} could not be read, no repair this cycle\n`);
+    expect(runs.map((run) => run.key)).toEqual(["MR-7"]);
+    expect(runs[0].state).toBe("handed-back");
+    expect(calls.claude).toHaveLength(1);
+    expect(loadRuns(setup.home).filter(({ record }) => record.key === "MR-6")).toHaveLength(1);
+  });
+
   it("repairs failing checks of a pull request whose mergeability stays unknown without waiting again", async () => {
     const setup = world({ author: false });
     const failing = { mergeable: "UNKNOWN", statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] };

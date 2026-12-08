@@ -1872,7 +1872,19 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         io.out(`repairs waiting on ${held}`);
         break;
       }
-      const current = await readPullRequest(deps, row.url, deps.secrets.githubToken as string);
+      const current = await readPullRequest(deps, row.url, deps.secrets.githubToken as string).catch(
+        (err: Error) => err
+      );
+      if (current instanceof Error) {
+        log().warn("pull request not read", {
+          run: row.run,
+          key: row.key,
+          pullRequest: row.url,
+          reason: current.message
+        });
+        io.out(`${row.key}\t${row.url} could not be read, no repair this cycle`);
+        continue;
+      }
       if (current.state !== "OPEN") {
         io.out(`${row.key}\t${row.url} is no longer open, no repair`);
         continue;
