@@ -81,8 +81,16 @@ export async function readPullRequest(deps: WorkerDeps, url: string, token: stri
 export const UNKNOWN_READS = 4;
 export const UNKNOWN_WAIT_MS = 5_000;
 
-function unsettled(pull: PullRequest): boolean {
-  return pull.state === "OPEN" && pull.mergeable === "UNKNOWN";
+export type PullRead = PullRequest | Error;
+
+function unsettled(pull: PullRead): boolean {
+  return !(pull instanceof Error) && pull.state === "OPEN" && pull.mergeable === "UNKNOWN";
+}
+
+export function pullOf(read: Map<string, PullRead>, url: string): PullRequest {
+  const pull = read.get(url) as PullRead;
+  if (pull instanceof Error) throw pull;
+  return pull;
 }
 
 export async function settledPullRequests(
@@ -90,19 +98,21 @@ export async function settledPullRequests(
   urls: string[],
   token: string,
   reads = UNKNOWN_READS
-): Promise<Map<string, PullRequest>> {
-  const pulls = new Map<string, PullRequest>();
+): Promise<Map<string, PullRead>> {
+  const pulls = new Map<string, PullRead>();
   let pending = [...new Set(urls)];
   for (let read = 1; ; read += 1) {
-    for (const url of pending) pulls.set(url, await readPullRequest(deps, url, token));
-    pending = pending.filter((url) => unsettled(pulls.get(url) as PullRequest));
+    for (const url of pending) {
+      pulls.set(url, await readPullRequest(deps, url, token).catch((err: Error) => err));
+    }
+    pending = pending.filter((url) => unsettled(pulls.get(url) as PullRead));
     if (pending.length === 0 || read >= reads) return pulls;
     await deps.wait(UNKNOWN_WAIT_MS);
   }
 }
 
 export async function settledPullRequest(deps: WorkerDeps, url: string, token: string): Promise<PullRequest> {
-  return (await settledPullRequests(deps, [url], token)).get(url) as PullRequest;
+  return pullOf(await settledPullRequests(deps, [url], token), url);
 }
 
 export function followUpState(pull: PullRequest, needsHuman: boolean): FollowUpState {

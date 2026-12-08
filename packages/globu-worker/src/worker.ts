@@ -66,7 +66,9 @@ import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } 
 import {
   type FollowUpState,
   followUpState,
+  type PullRead,
   type PullRequest,
+  pullOf,
   readPullRequest,
   repoOf,
   settledPullRequest,
@@ -1297,7 +1299,7 @@ function noteAlarm(deps: WorkerDeps, record: RunRecord, url: string, state: Foll
   return true;
 }
 
-type FollowUpRead = { rows: FollowUpRow[]; read: Map<string, PullRequest> };
+type FollowUpRead = { rows: FollowUpRow[]; read: Map<string, PullRead> };
 
 export async function followUps(deps: WorkerDeps, apply: boolean): Promise<FollowUpRow[]> {
   return (await readFollowUps(deps, apply)).rows;
@@ -1316,7 +1318,7 @@ async function readFollowUps(deps: WorkerDeps, apply: boolean): Promise<FollowUp
     const needsHuman = record.followUp?.state === "needs-human";
     const project = projectFor(deps.config, record.key);
     const limit = project === null ? 0 : settingsFor(deps.config, project).repairs;
-    const pulls = record.pullRequests.map((url) => read.get(url) as PullRequest);
+    const pulls = record.pullRequests.map((url) => pullOf(read, url));
     for (const pull of pulls) {
       const state = followUpState(pull, needsHuman);
       if (apply && state === "mergeability unknown") {
@@ -1870,7 +1872,7 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         io.out(`repairs waiting on ${held}`);
         break;
       }
-      const record = await repairPullRequest(deps, row.url, identity, read.get(row.url));
+      const record = await repairPullRequest(deps, row.url, identity, pullOf(read, row.url));
       io.out(describe(record));
       repaired.push(record);
     }

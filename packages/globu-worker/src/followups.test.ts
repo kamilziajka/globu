@@ -413,6 +413,23 @@ describe("following pull requests", () => {
     expect(rows[0]).toMatchObject([{ state: "mergeability unknown" }, { state: "mergeability unknown" }]);
   });
 
+  it("settles the runs before one whose pull request cannot be read", async () => {
+    const setup = world({ extra: "" });
+    const other = setup.url.replace("/pull/7", "/pull/8");
+    const second = newRun("MR-8", new Date("2026-11-13T10:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    second.state = "handed-back";
+    second.branch = "agent/MR-8-change-y";
+    second.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", second.id), second);
+    const pulls = { [setup.url]: pull(setup.url, { state: "MERGED" }), [other]: null };
+    const { worker, calls, jira: fake } = deps(setup, { pulls });
+    await expect(followUps(worker, true)).rejects.toThrow("not found");
+    expect(calls.waits).toEqual([]);
+    expect(fake.comments).toEqual([`Merged: ${setup.url}`]);
+    expect(original(setup).followUp).toEqual({ repairs: 0, state: "merged" });
+    expect(Object.keys(mergedIssues(setup.home, []))).toEqual(["MR-7"]);
+  });
+
   it("repairs failing checks of a pull request whose mergeability stays unknown without waiting again", async () => {
     const setup = world({ author: false });
     const failing = { mergeable: "UNKNOWN", statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] };
