@@ -1,7 +1,7 @@
 # Knowledge base update log
 
 ## 2026-12-08
-* [OKF](./okf.md#what-validate-checks): inside a fenced code block `base validate` now reports a complete conflict block, a `<<<<<<< ` line, a `=======` line and a `>>>>>>> ` line in that order, so a conflict in a block both sides share fails the base, while a single marker line shown as an example still passes. A Markdown file of the base that cannot be read, such as a `log.md` that is a dangling symlink, is an error of the base.
+* [OKF](./okf.md#what-validate-checks): inside a fenced code block `base validate` now reports a complete conflict block, a `<<<<<<< ` line, a `=======` line and a `>>>>>>> ` line in that order, so a conflict in a block both sides share fails the base, while a single marker line shown as an example still passes. A Markdown file of the base that cannot be read, such as a `log.md` that is a dangling symlink, is an error of the base. [Development](./development.md#quality-gates) no longer says that `base validate` leaves fenced code alone.
 * [globu-worker](./worker.md#following-its-pull-requests): a cycle reads the pull requests of all its runs first and waits for those still `UNKNOWN` together, so several cost one wait of about 15 s, and a repair the cycle starts works from that read instead of waiting again. A pull request that cannot be read still fails the follow-up only at its run, so the runs before it are settled. The `comments` field of the `review` event counts inline and conversation comments together. `review failed` is listed among the log names new with events.
 
 ## 2026-12-07
