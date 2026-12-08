@@ -50,16 +50,20 @@ describe("validateBase", () => {
     expect(validateRepo(root).warnings).toHaveLength(3);
   });
 
-  it.skipIf(process.platform === "win32")("reports a dangling Markdown symlink on its file and does not throw", () => {
-    const root = tempDir();
-    const docs = path.join(root, "docs");
-    write(root, "docs/index.md", baseIndex("demo"));
-    fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "dangling.md"));
-    fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "log.md"));
-    const errors = basenames(validateBase(docs).errors);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^dangling\.md: unparseable YAML frontmatter: ENOENT/);
-  });
+  it.skipIf(process.platform === "win32")(
+    "reports a dangling Markdown symlink on its file, a log.md included, and does not throw",
+    () => {
+      const root = tempDir();
+      const docs = path.join(root, "docs");
+      write(root, "docs/index.md", baseIndex("demo"));
+      fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "dangling.md"));
+      fs.symlinkSync(path.join(root, "gone.md"), path.join(docs, "log.md"));
+      const errors = basenames(validateBase(docs).errors);
+      expect(errors).toHaveLength(2);
+      expect(errors[0]).toMatch(/^dangling\.md: unparseable YAML frontmatter: ENOENT/);
+      expect(errors[1]).toMatch(/^log\.md: cannot be read: ENOENT/);
+    }
+  );
 
   it("reports git conflict markers in any Markdown file of the base, outside fenced code", () => {
     const open = `${"<".repeat(7)} HEAD`;
@@ -73,15 +77,30 @@ describe("validateBase", () => {
       "docs/merged.md",
       `---\ntype: "Note"\n${open}\nstatus: draft\n${separator}\nstatus: stable\n${close}\n---\n`
     );
-    write(root, "docs/shown.md", `---\ntype: "Note"\n---\n\n\`\`\`text\n${open}\n${separator}\n${close}\n\`\`\`\n`);
+    write(root, "docs/shown.md", `---\ntype: "Note"\n---\n\n\`\`\`text\n${open}\n\`\`\`\n`);
+    write(
+      root,
+      "docs/shared.md",
+      `---\ntype: "Note"\n---\n\n\`\`\`text\n${open}\nours\n${separator}\ntheirs\n${close}\n\`\`\`\n`
+    );
     const errors = basenames(validateBase(path.join(root, "docs")).errors);
     expect(errors[0]).toMatch(/^merged.md: unparseable YAML frontmatter: /);
     expect(errors.slice(1)).toEqual([
       "log.md: git conflict marker at line 4",
       "merged.md: git conflict marker at line 3",
       "merged.md: git conflict marker at line 5",
-      "merged.md: git conflict marker at line 7"
+      "merged.md: git conflict marker at line 7",
+      "shared.md: git conflict marker at line 6",
+      "shared.md: git conflict marker at line 8",
+      "shared.md: git conflict marker at line 10"
     ]);
+  });
+
+  it("passes a base whose only marker line is an example inside a fenced code block", () => {
+    const root = tempDir();
+    write(root, "docs/index.md", baseIndex("demo"));
+    write(root, "docs/shown.md", `---\ntype: "Note"\n---\n\n\`\`\`text\n${"<".repeat(7)} HEAD\n\`\`\`\n`);
+    expect(validateBase(path.join(root, "docs")).errors).toEqual([]);
   });
 
   it("reports a missing index", () => {

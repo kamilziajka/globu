@@ -50,23 +50,18 @@ export function checkFile(filePath: string): FileCheck {
   }
 }
 
-function conflictErrors(docsDir: string): ValidationError[] {
+function conflictErrors(docsDir: string, checked: Set<string>): ValidationError[] {
   return listMarkdown(docsDir)
     .sort()
-    .flatMap((file) =>
-      conflictMarkerLines(readOrEmpty(file), true).map((line) => ({
-        file,
-        message: `git conflict marker at line ${line}`
-      }))
-    );
-}
-
-function readOrEmpty(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
+    .flatMap((file) => {
+      let text: string;
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch (err) {
+        return checked.has(file) ? [] : [{ file, message: `cannot be read: ${(err as Error).message}` }];
+      }
+      return conflictMarkerLines(text, true).map((line) => ({ file, message: `git conflict marker at line ${line}` }));
+    });
 }
 
 export function validateBase(docsDir: string): BaseValidation {
@@ -79,7 +74,7 @@ export function validateBase(docsDir: string): BaseValidation {
     docsDir,
     errors: [
       ...checks.flatMap(({ file, errors }) => errors.map((message) => ({ file, message }))),
-      ...conflictErrors(docsDir)
+      ...conflictErrors(docsDir, new Set(checks.map(({ file }) => file)))
     ],
     warnings: checks.flatMap(({ file, warnings }) => warnings.map((message) => ({ file, message })))
   };

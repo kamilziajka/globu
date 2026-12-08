@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initRepo, tempDir, write } from "../../testing/index.js";
-import { conflictMarkerLines, conflictsInFiles, conflictsInRepo } from "./conflicts.js";
+import { conflictMarkerLines, conflictsInFiles, conflictsInRepo, reportConflictsInRepo } from "./conflicts.js";
 
 const open = `${"<".repeat(7)} HEAD`;
 const separator = "=".repeat(7);
@@ -23,10 +23,17 @@ describe("conflictMarkerLines", () => {
     expect(conflictMarkerLines(["<".repeat(7), ">".repeat(7)].join("\n"), false)).toEqual([]);
   });
 
-  it("skips markers inside fenced code blocks of Markdown", () => {
-    const text = ["```text", open, separator, close, "~~~", "````", "~~~~", open, close, "~~~~"].join("\n");
+  it("skips single marker lines and incomplete blocks inside fenced code blocks of Markdown", () => {
+    const text = ["```text", open, "~~~", "````", "~~~~", separator, close, open, close, "~~~~"].join("\n");
     expect(conflictMarkerLines(text, true)).toEqual([]);
-    expect(conflictMarkerLines(text, false)).toEqual([2, 3, 4, 8, 9]);
+    expect(conflictMarkerLines(text, false)).toEqual([2, 6, 7, 8, 9]);
+  });
+
+  it("finds a complete conflict block inside a fenced code block of Markdown", () => {
+    const text = [close, "```text", "a", open, "ours", separator, "theirs", close, "```"].join("\n");
+    expect(conflictMarkerLines(text, true)).toEqual([1, 4, 6, 8]);
+    const reopened = ["~~~", open, open, separator, close, close, "~~~"].join("\n");
+    expect(conflictMarkerLines(reopened, true)).toEqual([3, 4, 5]);
   });
 
   it("checks lines after a fence closes and inside an unclosed fence does not", () => {
@@ -68,5 +75,17 @@ describe("conflictsInRepo", () => {
     write(dir, "untracked.txt", `${close}\n`);
     expect(conflictsInRepo(dir)).toEqual(["tracked file.md:1: git conflict marker"]);
     expect(conflictsInRepo(initRepo(tempDir(), { "clean.txt": "fine\n" }))).toEqual([]);
+  });
+});
+
+describe("reportConflictsInRepo", () => {
+  it("prints every marker and returns 1, or prints nothing and returns 0", () => {
+    const printed: string[] = [];
+    const dirty = initRepo(tempDir(), { "a.md": `${close}\n`, "b.txt": `${open}\n` });
+    expect(reportConflictsInRepo(dirty, (message) => printed.push(message))).toBe(1);
+    expect(printed).toEqual(["a.md:1: git conflict marker", "b.txt:1: git conflict marker"]);
+    const clean = initRepo(tempDir(), { "clean.txt": "fine\n" });
+    expect(reportConflictsInRepo(clean, (message) => printed.push(message))).toBe(0);
+    expect(printed).toHaveLength(2);
   });
 });

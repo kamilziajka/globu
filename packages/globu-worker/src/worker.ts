@@ -66,10 +66,13 @@ import { deliveryShards, layoutOf, othersOf, searchJql, setupShards, targetOf } 
 import {
   type FollowUpState,
   followUpState,
+  type PullRead,
   type PullRequest,
+  pullOf,
   readPullRequest,
   repoOf,
   settledPullRequest,
+  settledPullRequests,
   UNKNOWN_READS
 } from "./pulls.js";
 import { extractRefs } from "./refs.js";
@@ -1296,19 +1299,26 @@ function noteAlarm(deps: WorkerDeps, record: RunRecord, url: string, state: Foll
   return true;
 }
 
+type FollowUpRead = { rows: FollowUpRow[]; read: Map<string, PullRead> };
+
 export async function followUps(deps: WorkerDeps, apply: boolean): Promise<FollowUpRow[]> {
+  return (await readFollowUps(deps, apply)).rows;
+}
+
+async function readFollowUps(deps: WorkerDeps, apply: boolean): Promise<FollowUpRead> {
   const token = deps.secrets.githubToken;
-  if (token === null) return [];
+  if (token === null) return { rows: [], read: new Map() };
   const rows: FollowUpRow[] = [];
-  for (const stored of openRuns(deps.home)) {
+  const runs = openRuns(deps.home);
+  const urls = runs.flatMap(({ record }) => record.pullRequests);
+  const read = await settledPullRequests(deps, urls, token, apply ? UNKNOWN_READS : 1);
+  for (const stored of runs) {
     const { record } = stored;
     const repairs = record.followUp?.repairs ?? 0;
     const needsHuman = record.followUp?.state === "needs-human";
     const project = projectFor(deps.config, record.key);
     const limit = project === null ? 0 : settingsFor(deps.config, project).repairs;
-    const pulls: PullRequest[] = [];
-    const read = apply ? settledPullRequest : readPullRequest;
-    for (const url of record.pullRequests) pulls.push(await read(deps, url, token));
+    const pulls = record.pullRequests.map((url) => pullOf(read, url));
     for (const pull of pulls) {
       const state = followUpState(pull, needsHuman);
       if (apply && state === "mergeability unknown") {
@@ -1323,7 +1333,7 @@ export async function followUps(deps: WorkerDeps, apply: boolean): Promise<Follo
     if (apply && pulls.every((pull) => pull.state !== "OPEN")) await settle(deps, stored, pulls, token);
   }
   deps.onFollowUps?.(structuredClone(rows));
-  return rows;
+  return { rows, read };
 }
 
 function noteGap(deps: WorkerDeps, paused: Date): void {
@@ -1634,7 +1644,11 @@ export async function reviewPullRequest(
   }
   const { record, dir, attempt } = childRun(deps, original.record, shard, url, identity, "review");
   record.branch = pull.head;
-  emitFor(deps, record, "review", { pullRequest: url, attempt, comments: review.inline.length });
+  emitFor(deps, record, "review", {
+    pullRequest: url,
+    attempt,
+    comments: review.inline.length + review.comments.length
+  });
   const worktrees: Worktree[] = [];
   let reviewed: Reviewed;
   try {
@@ -1671,7 +1685,8 @@ export async function reviewPullRequest(
 export async function repairPullRequest(
   deps: WorkerDeps,
   url: string,
-  identity: RunRecord["identity"]
+  identity: RunRecord["identity"],
+  known?: PullRequest
 ): Promise<RunRecord> {
   const token = deps.secrets.githubToken;
   if (token === null) throw new Error("set GH_TOKEN to repair pull requests");
@@ -1685,7 +1700,7 @@ export async function repairPullRequest(
   const worktrees: Worktree[] = [];
   let problem: string | null;
   try {
-    const pull = await settledPullRequest(deps, url, token);
+    const pull = known ?? (await settledPullRequest(deps, url, token));
     record.branch = pull.head;
     problem = await attemptRepair(deps, record, dir, shard, pull, original.dir, worktrees, token, settings);
   } catch (err) {
@@ -1850,14 +1865,31 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
   }
   const repaired: RunRecord[] = [];
   if (!dryRun && options.issue === undefined) {
-    const rows = await followUps(deps, true);
+    const { rows, read } = await readFollowUps(deps, true);
     for (const row of rows.filter((entry) => entry.repairable).slice(0, config.limits.concurrent)) {
       const held = holds.take(requireProject(config, row.key));
       if (held !== null) {
         io.out(`repairs waiting on ${held}`);
         break;
       }
-      const record = await repairPullRequest(deps, row.url, identity);
+      const current = await readPullRequest(deps, row.url, deps.secrets.githubToken as string).catch(
+        (err: Error) => err
+      );
+      if (current instanceof Error) {
+        log().warn("pull request not read", {
+          run: row.run,
+          key: row.key,
+          pullRequest: row.url,
+          reason: current.message
+        });
+        io.out(`${row.key}\t${row.url} could not be read, no repair this cycle`);
+        continue;
+      }
+      if (current.state !== "OPEN") {
+        io.out(`${row.key}\t${row.url} is no longer open, no repair`);
+        continue;
+      }
+      const record = await repairPullRequest(deps, row.url, identity, pullOf(read, row.url));
       io.out(describe(record));
       repaired.push(record);
     }

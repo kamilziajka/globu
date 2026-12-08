@@ -393,6 +393,106 @@ describe("following pull requests", () => {
     expect(io.stdout).toBe("");
   });
 
+  it("waits once for every pull request of a cycle whose mergeability stays unknown", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const other = setup.url.replace("/pull/7", "/pull/8");
+    const second = newRun("MR-8", new Date("2026-11-13T10:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    second.state = "handed-back";
+    second.branch = "agent/MR-8-change-y";
+    second.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", second.id), second);
+    const pulls = {
+      [setup.url]: pull(setup.url, { mergeable: "UNKNOWN" }),
+      [other]: pull(other, { number: 8, title: "MR-8: Change y", mergeable: "UNKNOWN" })
+    };
+    const { worker, calls, rows } = deps(setup, { pulls });
+    expect((await once(worker)).runs).toEqual([]);
+    expect(calls.waits).toEqual([5000, 5000, 5000]);
+    const views = calls.gh.filter((args) => args[1] === "view").map((args) => args[2]);
+    expect(views).toEqual([setup.url, other, setup.url, other, setup.url, other, setup.url, other]);
+    expect(rows[0]).toMatchObject([{ state: "mergeability unknown" }, { state: "mergeability unknown" }]);
+  });
+
+  it("settles the runs before one whose pull request cannot be read", async () => {
+    const setup = world({ extra: "" });
+    const other = setup.url.replace("/pull/7", "/pull/8");
+    const second = newRun("MR-8", new Date("2026-11-13T10:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    second.state = "handed-back";
+    second.branch = "agent/MR-8-change-y";
+    second.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", second.id), second);
+    const pulls = { [setup.url]: pull(setup.url, { state: "MERGED" }), [other]: null };
+    const { worker, calls, jira: fake } = deps(setup, { pulls });
+    await expect(followUps(worker, true)).rejects.toThrow("not found");
+    expect(calls.waits).toEqual([]);
+    expect(fake.comments).toEqual([`Merged: ${setup.url}`]);
+    expect(original(setup).followUp).toEqual({ repairs: 0, state: "merged" });
+    expect(Object.keys(mergedIssues(setup.home, []))).toEqual(["MR-7"]);
+  });
+
+  it("does not repair a pull request that was merged during an earlier repair of the same cycle", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const other = setup.url.replace("/pull/7", "/pull/8");
+    const second = newRun("MR-8", new Date("2026-11-13T10:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    second.state = "handed-back";
+    second.branch = "agent/MR-8-change-y";
+    second.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", second.id), second);
+    const later = { number: 8, title: "MR-8: Change y" };
+    const pulls = {
+      [setup.url]: pull(setup.url),
+      [other]: [pull(other, later), pull(other, { ...later, state: "MERGED" })]
+    };
+    const { worker, calls, rows, io } = deps(setup, { pulls, claude: "resolve" });
+    worker.config.limits.concurrent = 2;
+    const { runs } = await once(worker);
+    expect(rows[0]).toMatchObject([{ repairable: true }, { repairable: true }]);
+    expect(runs.map((run) => run.key)).toEqual(["MR-7"]);
+    expect(runs[0].state).toBe("handed-back");
+    expect(calls.claude).toHaveLength(1);
+    const views = calls.gh.filter((args) => args[1] === "view").map((args) => args[2]);
+    expect(views).toEqual([setup.url, other, setup.url, other]);
+    expect(io.stdout).toContain(`MR-8\t${other} is no longer open, no repair\n`);
+    expect(loadRuns(setup.home).filter(({ record }) => record.key === "MR-8")).toHaveLength(1);
+  });
+
+  it("goes on with the other repairs of a cycle when a pull request cannot be read again", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const other = setup.url.replace("/pull/7", "/pull/6");
+    const first = newRun("MR-6", new Date("2026-11-13T09:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    first.state = "handed-back";
+    first.branch = "agent/MR-6-change-y";
+    first.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", first.id), first);
+    const pulls = {
+      [setup.url]: pull(setup.url),
+      [other]: [pull(other, { number: 6, title: "MR-6: Change y" }), null]
+    };
+    const { worker, calls, rows, io } = deps(setup, { pulls, claude: "resolve" });
+    worker.config.limits.concurrent = 2;
+    const { runs } = await once(worker);
+    expect(rows[0]).toMatchObject([
+      { key: "MR-6", repairable: true },
+      { key: "MR-7", repairable: true }
+    ]);
+    expect(io.stdout).toContain(`MR-6\t${other} could not be read, no repair this cycle\n`);
+    expect(runs.map((run) => run.key)).toEqual(["MR-7"]);
+    expect(runs[0].state).toBe("handed-back");
+    expect(calls.claude).toHaveLength(1);
+    expect(loadRuns(setup.home).filter(({ record }) => record.key === "MR-6")).toHaveLength(1);
+  });
+
+  it("repairs failing checks of a pull request whose mergeability stays unknown without waiting again", async () => {
+    const setup = world({ author: false });
+    const failing = { mergeable: "UNKNOWN", statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] };
+    const { worker, calls } = deps(setup, { pulls: { [setup.url]: pull(setup.url, failing) }, claude: "fix" });
+    const { runs } = await once(worker);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].state).toBe("handed-back");
+    expect(calls.waits).toEqual([5000, 5000, 5000]);
+    expect(calls.gh.filter((args) => args[1] === "view")).toHaveLength(5);
+  });
+
   it("waits for the mergeability before a repair it was asked for", async () => {
     const setup = world({ base: "export const x = 9;\n" });
     const pulls = { [setup.url]: [pull(setup.url, { mergeable: "UNKNOWN" }), pull(setup.url)] };
@@ -1051,8 +1151,23 @@ describe("acting on the review of a pull request", () => {
     expect(fake.comments[0]).toContain(`Acted on the review of ${setup.url}.\n\n## Fixed`);
     expect(io.stdout).toContain(`MR-7\treviewed ${setup.url}`);
     expect(events.map((event) => event.type)).toEqual(["review", "running", "reviewed"]);
-    expect(events[0]).toMatchObject({ pullRequest: setup.url, attempt: 1, comments: 2 });
+    expect(events[0]).toMatchObject({ pullRequest: setup.url, attempt: 1, comments: 4 });
     expect(original(setup).followUp).toBeUndefined();
+  });
+
+  it("counts one inline and one conversation comment in the review event", async () => {
+    const setup = world();
+    const events: WorkerEvent[] = [];
+    const unsubscribe = subscribe((event) => events.push(event));
+    const { worker } = deps(setup, {
+      pulls: { [setup.url]: open(setup.url) },
+      inline: [FINDING],
+      issueComments: [{ body: "## Review\n\nOne real finding.", created: "2026-11-13T11:00:00Z" }],
+      claude: "review"
+    });
+    await once(worker, { review: setup.url });
+    unsubscribe();
+    expect(events.find((event) => event.type === "review")).toMatchObject({ comments: 2 });
   });
 
   it("answers findings it judged not real without a push", async () => {
