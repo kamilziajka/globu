@@ -38,7 +38,8 @@ export type SetEntry = {
 export type SetSummary = { issues: SetEntry[]; held: boolean; merge: string[] };
 export type SetOptions = { since?: number; issues: string[]; json: boolean };
 
-const RUNNING = new Set(["claimed", "setup", "running", "pushing", "repair"]);
+const RUNNING = new Set(["claimed", "setup", "running", "pushing", "repair", "review"]);
+const BACK_IN_REVIEW = new Set(["repaired", "reviewed", "review-failed"]);
 const ATTENTION = new Set(["conflict", "needs-human"]);
 const DONE = new Set<SetState>(["merged", "closed"]);
 
@@ -55,7 +56,7 @@ export function applyEvent(entry: SetEntry, event: WorkerEvent): void {
   } else if (type === "handed-back") {
     entry.state = "handed-back";
     entry.pullRequests = strings(event.pullRequests);
-  } else if (type === "repaired") entry.state = "handed-back";
+  } else if (BACK_IN_REVIEW.has(type)) entry.state = "handed-back";
   else if (type === "checks-failing" || (type === "repair-failed" && event.exhausted !== true))
     entry.state = "checks-failing";
   else if (ATTENTION.has(type) || type === "repair-failed") {

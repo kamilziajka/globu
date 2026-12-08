@@ -187,6 +187,12 @@ describe("watching a set of issues", () => {
     at(b, "repair");
     expect(b.state).toBe("running");
     at(b, "repaired");
+    at(b, "review");
+    expect(b.state).toBe("running");
+    at(b, "review-failed");
+    expect(b.state).toBe("handed-back");
+    at(b, "review");
+    at(b, "reviewed");
     at(a, "conflict", { pullRequest: "https://x/pull/1" });
     at(a, "branch-deleted");
     expect(summaryLines(summarize([a, b, d, e, f]))).toEqual([
