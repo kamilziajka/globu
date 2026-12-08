@@ -289,29 +289,44 @@ export async function workerMain(
     .addOption(
       new Option("--repair <url>", "repair this pull request of the worker instead of polling").conflicts("issue")
     )
+    .addOption(
+      new Option(
+        "--review <url>",
+        "fix the open review findings on this pull request of the worker instead of polling"
+      ).conflicts("issue")
+    )
     .option("--json", "print machine-readable JSON")
-    .action(async (options: { dryRun?: boolean; issue?: string[]; repair?: string; json?: boolean }) => {
-      const deps = ownDeps();
-      const result: OnceResult = { runs: [], plan: [] };
-      const cycle = async () => {
-        for (const issue of options.issue ?? [undefined]) {
-          try {
-            const one = await once(deps, { dryRun: options.dryRun, issue, repair: options.repair });
-            result.runs.push(...one.runs);
-            result.plan.push(...one.plan);
-          } catch (err) {
-            if (issue === undefined) throw err;
-            io.err(`globu-worker: ${issue}: ${(err as Error).message}`);
-            exitCode = 1;
-          }
+    .action(
+      async (options: { dryRun?: boolean; issue?: string[]; repair?: string; review?: string; json?: boolean }) => {
+        const { dryRun, repair, review } = options;
+        if (repair !== undefined && review !== undefined) {
+          throw new Error("--repair and --review cannot be used together");
         }
-      };
-      await (options.dryRun ? cycle() : owning(deps, "once", awake, cycle));
-      if (options.dryRun && options.issue === undefined && result.plan.length > 0) {
-        io.out(nextCycle(deps.config, result.plan));
+        if (dryRun && (repair ?? review) !== undefined) {
+          throw new Error("--dry-run cannot be used with --repair or --review, which always act");
+        }
+        const deps = ownDeps();
+        const result: OnceResult = { runs: [], plan: [] };
+        const cycle = async () => {
+          for (const issue of options.issue ?? [undefined]) {
+            try {
+              const one = await once(deps, { dryRun, issue, repair, review });
+              result.runs.push(...one.runs);
+              result.plan.push(...one.plan);
+            } catch (err) {
+              if (issue === undefined) throw err;
+              io.err(`globu-worker: ${issue}: ${(err as Error).message}`);
+              exitCode = 1;
+            }
+          }
+        };
+        await (dryRun ? cycle() : owning(deps, "once", awake, cycle));
+        if (options.dryRun && options.issue === undefined && result.plan.length > 0) {
+          io.out(nextCycle(deps.config, result.plan));
+        }
+        if (options.json) io.out(JSON.stringify(result, null, 2));
       }
-      if (options.json) io.out(JSON.stringify(result, null, 2));
-    });
+    );
 
   program
     .command("retry <key>")

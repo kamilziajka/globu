@@ -20,6 +20,9 @@ export const EVENT_TYPES = [
   "repair",
   "repaired",
   "repair-failed",
+  "review",
+  "reviewed",
+  "review-failed",
   "needs-human",
   "stopped",
   "pruned",
@@ -35,11 +38,13 @@ const MESSAGES: Partial<Record<EventType, string>> = {
   "handed-back": "handed back",
   "branch-deleted": "branch deleted",
   "repair-failed": "repair failed",
+  "review-failed": "review failed",
   "notify-failed": "notify failed",
   stopped: "stopping"
 };
 const EVENT_LEVELS: Partial<Record<EventType, Level>> = {
   "repair-failed": "warn",
+  "review-failed": "warn",
   "notify-failed": "warn",
   stopped: "error"
 };

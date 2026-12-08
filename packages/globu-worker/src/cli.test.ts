@@ -254,6 +254,20 @@ describe("globu-worker", () => {
     const args = ["once", "--repair", "https://github.com/acme/backend/pull/9"];
     expect(await workerMain(args, repair, env(), { ...quiet(), jira: idleJira() })).toBe(1);
     expect(repair.stderr).toContain("set GH_TOKEN to repair pull requests");
+    const review = captureIo(root);
+    const reviewArgs = ["once", "--review", "https://github.com/acme/backend/pull/9"];
+    expect(await workerMain(reviewArgs, review, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+    expect(review.stderr).toContain("set GH_TOKEN to act on reviews");
+    const url = "https://github.com/acme/backend/pull/9";
+    const both = captureIo(root);
+    const bothArgs = ["once", "--repair", url, "--review", url];
+    expect(await workerMain(bothArgs, both, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+    expect(both.stderr).toContain("--repair and --review cannot be used together");
+    for (const flag of ["--repair", "--review"]) {
+      const dry = captureIo(root);
+      expect(await workerMain(["once", "--dry-run", flag, url], dry, env(), { ...quiet(), jira: idleJira() })).toBe(1);
+      expect(dry.stderr).toContain("--dry-run cannot be used with --repair or --review, which always act");
+    }
   });
 
   it("serves a session with poll, claim, finish and release", async () => {
@@ -505,6 +519,10 @@ describe("globu-worker", () => {
     const repair = ["once", "--issue", "MR-1,MR-2", "--repair", "https://github.com/acme/backend/pull/9"];
     expect(await workerMain(repair, both, env(), { ...quiet(), jira, run })).toBe(1);
     expect(both.stderr).toContain("option '--repair <url>' cannot be used with option '--issue <keys>'");
+    const reviewed = captureIo(root);
+    const review = ["once", "--issue", "MR-1", "--review", "https://github.com/acme/backend/pull/9"];
+    expect(await workerMain(review, reviewed, env(), { ...quiet(), jira, run })).toBe(1);
+    expect(reviewed.stderr).toContain("option '--review <url>' cannot be used with option '--issue <keys>'");
   });
 
   it("checks the configuration and every access, and exits 1 when one fails", async () => {
