@@ -1872,6 +1872,11 @@ async function cycle(deps: WorkerDeps, options: OnceOptions, holds: ProjectHolds
         io.out(`repairs waiting on ${held}`);
         break;
       }
+      const current = await readPullRequest(deps, row.url, deps.secrets.githubToken as string);
+      if (current.state !== "OPEN") {
+        io.out(`${row.key}\t${row.url} is no longer open, no repair`);
+        continue;
+      }
       const record = await repairPullRequest(deps, row.url, identity, pullOf(read, row.url));
       io.out(describe(record));
       repaired.push(record);

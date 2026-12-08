@@ -430,6 +430,32 @@ describe("following pull requests", () => {
     expect(Object.keys(mergedIssues(setup.home, []))).toEqual(["MR-7"]);
   });
 
+  it("does not repair a pull request that was merged during an earlier repair of the same cycle", async () => {
+    const setup = world({ base: "export const x = 9;\n" });
+    const other = setup.url.replace("/pull/7", "/pull/8");
+    const second = newRun("MR-8", new Date("2026-11-13T10:30:00.000Z"), { jira: "Bot", github: "octocat" });
+    second.state = "handed-back";
+    second.branch = "agent/MR-8-change-y";
+    second.pullRequests = [other];
+    saveRun(path.join(setup.home, "runs", second.id), second);
+    const later = { number: 8, title: "MR-8: Change y" };
+    const pulls = {
+      [setup.url]: pull(setup.url),
+      [other]: [pull(other, later), pull(other, { ...later, state: "MERGED" })]
+    };
+    const { worker, calls, rows, io } = deps(setup, { pulls, claude: "resolve" });
+    worker.config.limits.concurrent = 2;
+    const { runs } = await once(worker);
+    expect(rows[0]).toMatchObject([{ repairable: true }, { repairable: true }]);
+    expect(runs.map((run) => run.key)).toEqual(["MR-7"]);
+    expect(runs[0].state).toBe("handed-back");
+    expect(calls.claude).toHaveLength(1);
+    const views = calls.gh.filter((args) => args[1] === "view").map((args) => args[2]);
+    expect(views).toEqual([setup.url, other, setup.url, other]);
+    expect(io.stdout).toContain(`MR-8\t${other} is no longer open, no repair\n`);
+    expect(loadRuns(setup.home).filter(({ record }) => record.key === "MR-8")).toHaveLength(1);
+  });
+
   it("repairs failing checks of a pull request whose mergeability stays unknown without waiting again", async () => {
     const setup = world({ author: false });
     const failing = { mergeable: "UNKNOWN", statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] };
@@ -438,7 +464,7 @@ describe("following pull requests", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0].state).toBe("handed-back");
     expect(calls.waits).toEqual([5000, 5000, 5000]);
-    expect(calls.gh.filter((args) => args[1] === "view")).toHaveLength(4);
+    expect(calls.gh.filter((args) => args[1] === "view")).toHaveLength(5);
   });
 
   it("waits for the mergeability before a repair it was asked for", async () => {
